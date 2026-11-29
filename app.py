@@ -1716,32 +1716,29 @@ body {
     border-color: var(--ms-border) !important;
     color: var(--ms-text) !important;
 }
-/* Fixed decorative scene: always behind the working interface. */
-.ms-scene {
-    position: fixed; inset: 0; z-index: 0; pointer-events: none;
-    overflow: hidden; opacity: .78;
-    background:
-      radial-gradient(circle at 18% 25%, var(--ms-glow), transparent 27%),
-      radial-gradient(circle at 82% 75%, rgba(52, 211, 255, .10), transparent 25%);
+/* Integrated hero: the globe is part of the dashboard header, not a detached page overlay. */
+.ms-hero {
+    position: relative; isolation: isolate; overflow: hidden;
+    min-height: 300px; margin: 4px 0 22px; padding: 34px 36px;
+    display: flex; align-items: center; border-radius: 26px;
+    background: radial-gradient(ellipse at 78% 50%, var(--ms-glow), transparent 42%),
+                linear-gradient(115deg, rgba(20,13,38,.72), rgba(8,7,19,.18) 72%);
+    border: 1px solid rgba(180,145,255,.16);
 }
-.ms-scene::before, .ms-scene::after {
-    content: ""; position: absolute; border-radius: 50%; filter: blur(1px);
-    animation: ms-drift 18s ease-in-out infinite alternate;
-}
-.ms-scene::before {
-    width: 7px; height: 7px; left: 12%; top: 30%; background: var(--ms-accent-2);
-    box-shadow: 18vw 12vh 0 1px var(--ms-accent), 34vw -15vh 0 0 var(--ms-accent-2),
-      61vw 34vh 0 1px var(--ms-accent), 79vw -7vh 0 0 var(--ms-accent-2),
-      88vw 55vh 0 1px var(--ms-accent), 47vw 67vh 0 0 var(--ms-accent-2);
-}
-.ms-scene::after {
-    width: 260px; height: 260px; right: -90px; top: 12%;
-    background: radial-gradient(circle, var(--ms-glow), transparent 70%);
-}
+.ms-hero-copy { position: relative; z-index: 3; max-width: 58%; }
+.ms-hero h1 { margin: 0 0 12px; font-size: clamp(30px,4vw,48px); line-height: 1.08; letter-spacing: -.04em; color: #fff; }
+.ms-hero p { margin: 0; max-width: 590px; color: #c8bddf; font-size: 15px; line-height: 1.7; }
+.ms-hero-kicker { color: var(--ms-accent-2); font: 700 11px/1.4 system-ui,sans-serif; letter-spacing: .2em; text-transform: uppercase; margin-bottom: 12px; }
 .ms-orb-wrap {
-    position: absolute; width: 310px; height: 310px; left: 50%; top: 52%;
-    transform: translate(-50%, -50%); perspective: 900px;
-    filter: drop-shadow(0 0 55px var(--ms-glow)); opacity: .68;
+    position: absolute; width: 300px; height: 300px; right: 7%; top: 50%;
+    transform: translateY(-50%); perspective: 900px;
+    filter: drop-shadow(0 0 55px var(--ms-glow)); opacity: .98; z-index: 2;
+}
+.ms-hero::before {
+    content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+    background-image: radial-gradient(rgba(210,190,255,.34) .8px, transparent .8px);
+    background-size: 34px 34px; opacity: .12;
+    mask-image: linear-gradient(90deg, transparent, #000 70%);
 }
 .ms-orb {
     position: absolute; inset: 42px; border-radius: 50%;
@@ -1776,9 +1773,9 @@ body {
     box-shadow: 0 10px 35px rgba(0,0,0,.22); backdrop-filter: blur(9px);
     animation: ms-float 8s ease-in-out infinite;
 }
-.ms-float-card.card-a { left: 8%; top: 25%; }
-.ms-float-card.card-b { right: 9%; bottom: 23%; animation-delay: -3s; }
-.ms-float-card.card-c { right: 17%; top: 17%; animation-delay: -5s; }
+.ms-float-card.card-a { left: 4%; bottom: 13%; }
+.ms-float-card.card-b { right: 2%; bottom: 12%; animation-delay: -3s; }
+.ms-float-card.card-c { right: 3%; top: 5%; animation-delay: -5s; }
 .ms-card-dot { display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--ms-accent-2); margin-right:6px; }
 @keyframes ms-spin { to { transform: rotateX(68deg) rotateZ(338deg); } }
 @keyframes ms-float { 0%,100% { translate: 0 0; } 50% { translate: 0 -13px; } }
@@ -1861,7 +1858,26 @@ html, body, body > gradio-app, gradio-app, .gradio-container,
     .ms-float-card { transform: scale(.82); opacity: .55; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .ms-scene *, .ms-scene::before, .ms-scene::after { animation: none !important; }
+    .ms-orb, .ms-ring, .ms-float-card { animation: none !important; }
+}
+/* Keep Gradio layout wrappers see-through; let the page and hero form one canvas. */
+.gradio-container, .gradio-container main, .gradio-container .contain,
+.gradio-container .tabs, .gradio-container .tabitem,
+.gradio-container .block, .gradio-container [data-testid="block"],
+.gradio-container .form, .gradio-container .panel,
+.gradio-container .wrap, .gradio-container .accordion {
+    background: transparent !important;
+    box-shadow: none !important;
+}
+.gradio-container .tab-nav { background: rgba(14,9,27,.46) !important; border: 1px solid var(--ms-border) !important; border-radius: 16px !important; backdrop-filter: blur(14px); }
+.gradio-container input, .gradio-container textarea, .gradio-container select,
+.gradio-container [role="listbox"] { background: rgba(17,12,32,.72) !important; backdrop-filter: blur(12px); }
+.gradio-container .prose table { background: rgba(17,12,32,.48) !important; border-radius: 14px; overflow: hidden; }
+@media (max-width: 700px) {
+    .ms-hero { min-height: 380px; padding: 26px 22px; align-items: flex-start; }
+    .ms-hero-copy { max-width: 100%; }
+    .ms-orb-wrap { width: 220px; height: 220px; right: 2%; top: 70%; opacity: .78; }
+    .ms-float-card { display: none; }
 }
 """
 for token, key in {
@@ -1882,8 +1898,13 @@ with gr.Blocks(
 ) as app:
 
     gr.HTML("""
-<div class="ms-scene" aria-hidden="true">
-  <div class="ms-orb-wrap">
+<section class="ms-hero">
+  <div class="ms-hero-copy">
+    <div class="ms-hero-kicker">INTELLIGENT MESSAGE MANAGEMENT</div>
+    <h1>MindSort AI</h1>
+    <p>Your inbox, intelligently organized. MindSort sorts messages into categories and detects tasks, priorities and deadlines. You decide what deserves a summary.</p>
+  </div>
+  <div class="ms-orb-wrap" aria-hidden="true">
     <div class="ms-orb"></div>
     <div class="ms-ring"></div>
     <div class="ms-ring ring-two"></div>
@@ -1891,15 +1912,7 @@ with gr.Blocks(
   <div class="ms-float-card card-a"><span class="ms-card-dot"></span>Inbox organized<br>Study · Work · Home</div>
   <div class="ms-float-card card-b"><span class="ms-card-dot"></span>Tasks in focus<br>Deadlines tracked</div>
   <div class="ms-float-card card-c"><span class="ms-card-dot"></span>MindSort AI<br>Smart message flow</div>
-</div>
-""")
-
-    gr.Markdown("""
-# 🧠 MindSort AI
-### Your inbox, intelligently organized.
-
-MindSort sorts messages into categories and detects tasks, priorities and deadlines.
-You choose what deserves a summary — importing and organizing never summarizes automatically.
+</section>
 """)
 
     who_md = gr.Markdown()
