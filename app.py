@@ -2267,12 +2267,12 @@ html, body, body > gradio-app, gradio-app, .gradio-container,
    ============================================================ */
 html, body {
     min-height: 100% !important;
-    background: #050817 !important;
+    background: #030306 !important;
 }
 body {
     position: relative !important;
     isolation: isolate !important;
-    background: #050817 !important;
+    background: #030306 !important;
 }
 body::before {
     content: none !important;
@@ -2427,7 +2427,7 @@ gradio-app, .gradio-container {
 }
 .ms-card-dot { background: #62e4ff !important; box-shadow: 0 0 12px #62e4ff !important; }
 
-/* The visual identity is the night city scenery only — no mascot/robot. */
+/* The visual identity is a black-and-purple forested hill night scene — no city, mascot or robot. */
 .ms-orb-wrap, .ms-bot, .ms-orb, .ms-ring { display:none !important; }
 
 @media (max-width: 700px) {
@@ -2435,6 +2435,18 @@ gradio-app, .gradio-container {
     .ms-hero { min-height: 220px !important; padding: 25px 22px !important; }
     .ms-orb-wrap { display:none !important; }
     .ms-float-card { display: none !important; }
+}
+
+/* Final navigation overrides: no three-dot/More overflow control. */
+.gradio-container .tabs > .tab-nav { flex-wrap: wrap !important; overflow: visible !important; }
+.gradio-container .tabs > .tab-nav > button:not([role="tab"]),
+.gradio-container .tabs > .tab-nav [aria-label*="More" i],
+.gradio-container .tabs > .tab-nav [data-testid*="overflow" i],
+.gradio-container .tabs > .tab-nav [data-testid*="more" i] { display: none !important; }
+.gradio-container .tabs > .tab-nav button[role="tab"] { flex: 0 0 100% !important; }
+@media (max-width: 680px) {
+  .gradio-container .tabs > .tab-nav { flex-direction: column !important; align-items: stretch !important; overflow: visible !important; }
+  .gradio-container .tabs > .tab-nav button[role="tab"] { flex: 0 0 auto !important; width: 100% !important; }
 }
 
 """
@@ -2459,36 +2471,27 @@ with gr.Blocks(
 <div class="ms-night-scene" aria-hidden="true">
 <svg viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
  <defs>
-  <linearGradient id="nightSky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#030716"/><stop offset=".48" stop-color="#10163b"/><stop offset=".78" stop-color="#211342"/><stop offset="1" stop-color="#080d25"/></linearGradient>
-  <radialGradient id="moonGlow"><stop stop-color="#d9e7ff" stop-opacity=".85"/><stop offset=".22" stop-color="#91a9ff" stop-opacity=".24"/><stop offset="1" stop-color="#718aff" stop-opacity="0"/></radialGradient>
-  <linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#17143c" stop-opacity=".5"/><stop offset="1" stop-color="#030817" stop-opacity=".98"/></linearGradient>
-  <linearGradient id="glassTower" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#25366c"/><stop offset=".5" stop-color="#111b42"/><stop offset="1" stop-color="#070e27"/></linearGradient>
-  <filter id="softGlow"><feGaussianBlur stdDeviation="18"/></filter>
-  <pattern id="windows" width="26" height="31" patternUnits="userSpaceOnUse"><rect x="5" y="7" width="7" height="12" rx="1" fill="#69cfff" opacity=".62"/><rect x="17" y="7" width="5" height="12" rx="1" fill="#b28cff" opacity=".45"/></pattern>
+  <linearGradient id="forestSky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#020205"/><stop offset=".48" stop-color="#10091c"/><stop offset=".78" stop-color="#1c0d2d"/><stop offset="1" stop-color="#08050f"/></linearGradient>
+  <radialGradient id="purpleHaze"><stop stop-color="#7133a2" stop-opacity=".38"/><stop offset=".55" stop-color="#35134e" stop-opacity=".16"/><stop offset="1" stop-color="#090510" stop-opacity="0"/></radialGradient>
+  <linearGradient id="hillBack" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#241333"/><stop offset="1" stop-color="#0c0814"/></linearGradient>
+  <linearGradient id="hillMid" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#180d25"/><stop offset="1" stop-color="#07060d"/></linearGradient>
+  <linearGradient id="hillFront" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#100a19"/><stop offset="1" stop-color="#030306"/></linearGradient>
+  <filter id="mistBlur"><feGaussianBlur stdDeviation="28"/></filter>
+  <g id="pine"><path d="M0 0 L-28 62 H-13 L-42 112 H-17 L-53 170 H53 L17 112 H42 L13 62 H28Z" fill="#08070e"/><path d="M0 10 L-20 63 H-8 L-30 110 H-10 L-38 159 H0Z" fill="#21102d" opacity=".72"/><rect x="-4" y="160" width="8" height="30" fill="#050408"/></g>
  </defs>
- <rect width="1920" height="1080" fill="url(#nightSky)"/>
- <circle cx="1510" cy="205" r="230" fill="url(#moonGlow)"/>
- <circle cx="1510" cy="205" r="48" fill="#dce8ff" opacity=".86"/>
- <g fill="#fff"><circle cx="120" cy="115" r="2"/><circle cx="240" cy="220" r="1.6"/><circle cx="370" cy="95" r="2"/><circle cx="520" cy="180" r="1.5"/><circle cx="690" cy="80" r="2"/><circle cx="820" cy="210" r="1.4"/><circle cx="980" cy="105" r="2"/><circle cx="1110" cy="170" r="1.5"/><circle cx="1280" cy="78" r="2"/><circle cx="1690" cy="100" r="1.8"/><circle cx="1800" cy="250" r="1.5"/><circle cx="90" cy="360" r="1.4"/><circle cx="420" cy="310" r="1.5"/><circle cx="740" cy="330" r="1.5"/><circle cx="1050" cy="280" r="1.4"/><circle cx="1770" cy="390" r="1.7"/></g>
- <g fill="#8a9cff" opacity=".75"><circle cx="300" cy="150" r="3"/><circle cx="900" cy="160" r="2.5"/><circle cx="1340" cy="130" r="3"/><circle cx="1630" cy="310" r="2.5"/></g>
- <path d="M0 650 Q240 590 460 635 T900 620 T1360 630 T1920 600 V1080 H0Z" fill="#121735" opacity=".55"/>
- <!-- distant skyline -->
- <g fill="#101a3a" stroke="#35477c" stroke-opacity=".42" stroke-width="2">
-  <path d="M0 700V530h80v-55h28v225z M95 700V580h75v-90h35v210z M205 700V540h85v-60h24v220z M330 700V570h95v-115h30v245z M470 700V520h72v-70h28v250z M600 700V575h90v-130h25v255z M745 700V535h88v-65h28v230z M900 700V560h70v-100h28v240z M1040 700V510h88v-70h25v260z M1180 700V565h90v-125h27v260z M1320 700V520h78v-65h30v245z M1460 700V570h95v-115h28v245z M1610 700V530h80v-80h28v250z M1750 700V565h95v-100h28v235z"/>
+ <rect width="1920" height="1080" fill="url(#forestSky)"/>
+ <ellipse cx="1050" cy="490" rx="680" ry="280" fill="url(#purpleHaze)"/>
+ <g fill="#e9dfff" opacity=".72"><circle cx="120" cy="115" r="2"/><circle cx="240" cy="220" r="1.5"/><circle cx="370" cy="95" r="1.8"/><circle cx="520" cy="180" r="1.3"/><circle cx="690" cy="80" r="2"/><circle cx="820" cy="210" r="1.3"/><circle cx="980" cy="105" r="1.8"/><circle cx="1110" cy="170" r="1.4"/><circle cx="1280" cy="78" r="1.7"/><circle cx="1450" cy="155" r="1.3"/><circle cx="1690" cy="100" r="1.8"/><circle cx="1800" cy="250" r="1.4"/><circle cx="90" cy="360" r="1.3"/><circle cx="420" cy="310" r="1.4"/><circle cx="740" cy="330" r="1.4"/><circle cx="1530" cy="330" r="1.5"/><circle cx="1770" cy="390" r="1.6"/></g>
+ <g fill="#a76bda" opacity=".62"><circle cx="300" cy="150" r="2.5"/><circle cx="900" cy="160" r="2"/><circle cx="1340" cy="130" r="2.5"/><circle cx="1630" cy="310" r="2"/></g>
+ <path d="M0 660 Q180 570 390 635 T790 610 Q1030 545 1260 620 T1640 600 Q1810 570 1920 620 V1080 H0Z" fill="url(#hillBack)"/>
+ <path d="M0 760 Q230 650 460 710 Q690 770 900 680 Q1130 590 1350 700 Q1600 790 1920 650 V1080 H0Z" fill="url(#hillMid)"/>
+ <path d="M0 875 Q260 730 500 810 Q760 900 1010 780 Q1280 650 1510 790 Q1730 900 1920 790 V1080 H0Z" fill="url(#hillFront)"/>
+ <g opacity=".92">
+  <use href="#pine" transform="translate(55 590) scale(1.55)"/><use href="#pine" transform="translate(155 635) scale(1.15)"/><use href="#pine" transform="translate(280 585) scale(1.7)"/><use href="#pine" transform="translate(410 650) scale(1.2)"/><use href="#pine" transform="translate(560 610) scale(1.45)"/><use href="#pine" transform="translate(710 655) scale(1.15)"/><use href="#pine" transform="translate(860 575) scale(1.65)"/><use href="#pine" transform="translate(1010 645) scale(1.18)"/><use href="#pine" transform="translate(1170 590) scale(1.55)"/><use href="#pine" transform="translate(1320 645) scale(1.18)"/><use href="#pine" transform="translate(1480 575) scale(1.65)"/><use href="#pine" transform="translate(1630 630) scale(1.2)"/><use href="#pine" transform="translate(1780 575) scale(1.6)"/><use href="#pine" transform="translate(1880 640) scale(1.15)"/>
  </g>
- <!-- foreground towers -->
- <g fill="url(#glassTower)" stroke="#5367a7" stroke-opacity=".55" stroke-width="2">
-  <path d="M40 800V590l38-48 38 48v210z M145 800V500l42-90 42 90v300z M280 800V570h105v230z M430 800V465l54-105 54 105v335z M610 800V545h115v255z M780 800V410l62-150 62 150v390z M1010 800V540h105v260z M1170 800V470l55-120 55 120v330z M1370 800V550h120v250z M1550 800V430l62-130 62 130v370z M1760 800V555h115v245z"/>
- </g>
- <g fill="url(#windows)" opacity=".82">
-  <path d="M40 590h76v210H40z M145 500h84v300h-84z M280 570h105v230H280z M430 465h108v335H430z M610 545h115v255H610z M780 410h124v390H780z M1010 540h105v260h-105z M1170 470h110v330h-110z M1370 550h120v250h-120z M1550 430h124v370h-124z M1760 555h115v245h-115z"/>
- </g>
- <g stroke="#70cfff" stroke-width="3" opacity=".6"><path d="M842 260v150 M1612 300v130 M484 360v105 M155 330v160"/><path d="M833 265h18 M1603 305h18 M475 365h18 M146 335h18"/></g>
- <rect y="790" width="1920" height="290" fill="url(#water)"/>
- <!-- city lights reflected on the water -->
- <g opacity=".45" filter="url(#softGlow)"><path d="M90 825h300v12H90z M430 840h180v10H430z M760 820h240v15H760z M1150 842h250v12H1150z M1510 824h320v14H1510z" fill="#477bff"/><path d="M300 875h220v8H300z M850 890h280v9H850z M1320 870h360v10H1320z" fill="#a45cff"/></g>
- <g stroke-linecap="round" opacity=".5"><path d="M70 870h240 M380 920h190 M700 860h320 M1120 930h220 M1450 880h350" stroke="#5aaeff" stroke-width="3"/><path d="M200 970h180 M520 995h260 M920 970h170 M1260 1000h300" stroke="#a77aff" stroke-width="2"/></g>
- <path d="M0 805 Q250 780 500 812 T1000 805 T1500 810 T1920 790" fill="none" stroke="#5b8dff" stroke-opacity=".38" stroke-width="3"/>
+ <g opacity=".75"><use href="#pine" transform="translate(0 760) scale(2.1)"/><use href="#pine" transform="translate(210 760) scale(1.85)"/><use href="#pine" transform="translate(390 790) scale(1.75)"/><use href="#pine" transform="translate(650 775) scale(1.9)"/><use href="#pine" transform="translate(890 760) scale(2.05)"/><use href="#pine" transform="translate(1130 785) scale(1.8)"/><use href="#pine" transform="translate(1390 760) scale(2.05)"/><use href="#pine" transform="translate(1640 785) scale(1.85)"/><use href="#pine" transform="translate(1900 755) scale(2.05)"/></g>
+ <g fill="none" stroke="#8e4eb5" stroke-width="3" opacity=".15" filter="url(#mistBlur)"><path d="M0 690 Q480 610 930 690 T1920 670"/><path d="M0 820 Q500 740 980 815 T1920 790"/></g>
+ <path d="M0 980 Q260 900 500 950 T980 930 T1450 955 T1920 900 V1080 H0Z" fill="#030306" opacity=".85"/>
 </svg>
 </div>
 <section class="ms-hero ms-night-hero">
