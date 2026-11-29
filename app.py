@@ -1,14 +1,24 @@
 # ============================================================
 # MINDSORT AI - MULTI-USER VERSION (PostgreSQL / Neon)
 # ============================================================
-# Files in the repo: app.py, database.py, mindsort_auth.py,
-# mindsort_folders.py, requirements.txt
+# Required files:
+#   app.py, database.py, mindsort_auth.py, mindsort_folders.py
 #
-# Render environment variables:
-#   DATABASE_URL             Neon PostgreSQL connection string (required)
-#   MINDSORT_SECRET_KEY      long random text (keeps logins valid after restarts)
-#   MINDSORT_INVITE_CODE     optional: sign-up needs this code
-#   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET
+# Required Render environment variables:
+#   DATABASE_URL
+#   MINDSORT_SECRET_KEY
+#   GOOGLE_CLIENT_ID
+#   GOOGLE_CLIENT_SECRET
+#   GROQ_API_KEY
+#
+# Optional:
+#   MINDSORT_INVITE_CODE
+#
+# Product behavior:
+#   - Gmail import organizes/categorizes only. It never summarizes.
+#   - Groq summarization runs only when the user clicks Summarize.
+#   - Messages, tasks, folder cards and training examples are user-scoped.
+#   - Gmail access is read-only.
 # ============================================================
 
 import base64
@@ -18,13 +28,13 @@ import tempfile
 import time
 from datetime import datetime, timedelta
 from html import escape
-from groq import Groq
 
 import gradio as gr
 import pandas as pd
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
+from groq import Groq
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -43,21 +53,31 @@ from database import connect_db, read_df
 
 MAX_MESSAGE_LENGTH = 5000
 GROQ_MODEL = "openai/gpt-oss-20b"
-GOOGLE_REDIRECT_URI = "https://mindsort-ai.onrender.com/oauth2callback"
-GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+
+GOOGLE_REDIRECT_URI = (
+    "https://mindsort-ai.onrender.com/oauth2callback"
+)
+GMAIL_SCOPES = [
+    "https://www.googleapis.com/auth/gmail.readonly"
+]
 GMAIL_SLOTS = ("Gmail account 1", "Gmail account 2")
-LOGIN_AGAIN = "Your session has ended. Please refresh the page and log in again."
+
+LOGIN_AGAIN = (
+    "Your session has ended. Please refresh the page and log in again."
+)
 
 pending_oauth = {}
 gmail_connections = {}
 
 
 # ============================================================
-# 2. DATABASE
+# 2. DATABASE INITIALIZATION
 # ============================================================
 
 def setup_database():
+    """Create the messages table and safely add newer columns."""
     conn = connect_db()
+
     try:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS messages (
@@ -74,15 +94,37 @@ def setup_database():
                 gmail_message_id TEXT
             )
         """)
+
+        # Safe migrations for databases created by an earlier app version.
+        migrations = [
+            "ALTER TABLE messages ADD COLUMN IF NOT EXISTS user_id BIGINT",
+            "ALTER TABLE messages ADD COLUMN IF NOT EXISTS message TEXT",
+            "ALTER TABLE messages ADD COLUMN IF NOT EXISTS category TEXT",
+            "ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_task TEXT",
+            "ALTER TABLE messages ADD COLUMN IF NOT EXISTS deadline TEXT",
+            "ALTER TABLE messages ADD COLUMN IF NOT EXISTS priority TEXT DEFAULT 'Normal'",
+            "ALTER TABLE messages ADD COLUMN IF NOT EXISTS completed INTEGER DEFAULT 0",
+            "ALTER TABLE messages ADD COLUMN IF NOT EXISTS created_at TEXT",
+            "ALTER TABLE messages ADD COLUMN IF NOT EXISTS gmail_account TEXT",
+            "ALTER TABLE messages ADD COLUMN IF NOT EXISTS gmail_message_id TEXT",
+        ]
+
+        for statement in migrations:
+            conn.execute(statement)
+
         conn.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_gmail_message_user
             ON messages(user_id, gmail_account, gmail_message_id)
             WHERE gmail_message_id IS NOT NULL
         """)
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id)"
-        )
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_messages_user
+            ON messages(user_id)
+        """)
+
         conn.commit()
+
     finally:
         conn.close()
 
@@ -92,26 +134,36 @@ auth.init(connect_db)
 folders.init(connect_db)
 
 
+# ============================================================
+# 3. USER SESSION HELPERS
+# ============================================================
+
 def current_user_id(request):
-    """Who is making this request, taken from the signed login session."""
+    """
+    Return the authenticated user ID.
+
+    Gradio supplies its own Request wrapper. The underlying Starlette
+    request contains the signed session cookie. auth.session_user_id()
+    validates that session against the users table.
+    """
     try:
-        raw = getattr(request, "username", None)
-        if not raw:
-            raw = request.request.session.get("user_id")
-        return int(raw)
+        starlette_request = getattr(request, "request", request)
+        return auth.session_user_id(starlette_request)
     except Exception:
         return None
 
 
 def current_username(request):
     try:
-        return request.request.session.get("username") or ""
+        starlette_request = getattr(request, "request", request)
+        username = starlette_request.session.get("username")
+        return username or ""
     except Exception:
         return ""
 
 
 # ============================================================
-# 3. AI CLASSIFICATION MODEL
+# 4. AI CLASSIFICATION MODEL
 # ============================================================
 
 training_messages = [
@@ -131,45 +183,59 @@ training_messages = [
     "Attend family function",
     "Prepare monthly report",
     "Attend office meeting",
-    "Complete company project"
+    "Complete company project",
 ]
 
 training_labels = [
     "Study", "Study", "Study", "Study", "Study",
     "Hackathon", "Hackathon", "Hackathon", "Hackathon",
-    "Events", "Events", "Home", "Home", "Home",
-    "Work", "Work", "Work"
+    "Events", "Events",
+    "Home", "Home", "Home",
+    "Work", "Work", "Work",
 ]
 
 model = Pipeline([
     ("tfidf", TfidfVectorizer(ngram_range=(1, 2))),
-    ("classifier", MultinomialNB())
+    ("classifier", MultinomialNB()),
 ])
 
 model.fit(training_messages, training_labels)
 
 
 def classify_message(message):
-    prediction = model.predict([message])[0]
-    probabilities = model.predict_proba([message])[0]
+    """Classify a message and return its predicted category and confidence."""
+    clean_message = (message or "").strip()
+
+    if not clean_message:
+        return "Uncategorized", 0.0
+
+    prediction = model.predict([clean_message])[0]
+    probabilities = model.predict_proba([clean_message])[0]
     confidence = max(probabilities)
+
     return prediction, round(float(confidence) * 100, 2)
 
 
 # ============================================================
-# 4. PRIORITY, TASK AND DEADLINE DETECTION
+# 5. PRIORITY, TASK AND DEADLINE DETECTION
 # ============================================================
 
 def detect_priority(message):
-    text = message.lower()
+    text = (message or "").lower()
 
-    if any(word in text for word in ["urgent", "asap", "immediately", "critical"]):
+    if any(word in text for word in [
+        "urgent", "asap", "immediately", "critical"
+    ]):
         return "High"
 
-    if any(word in text for word in ["tomorrow", "important", "soon", "upcoming"]):
+    if any(word in text for word in [
+        "tomorrow", "important", "soon", "upcoming"
+    ]):
         return "Medium"
 
-    if any(word in text for word in ["optional", "whenever", "later", "no hurry"]):
+    if any(word in text for word in [
+        "optional", "whenever", "later", "no hurry"
+    ]):
         return "Low"
 
     return "Normal"
@@ -179,17 +245,19 @@ def detect_task(message):
     words = [
         "complete", "submit", "prepare", "attend",
         "register", "pay", "buy", "finish",
-        "download", "meeting", "deadline"
+        "download", "meeting", "deadline",
     ]
-    text = message.lower()
+    text = (message or "").lower()
     return "Yes" if any(word in text for word in words) else "No"
 
 
 def detect_deadline(message):
-    text = message.lower()
+    text = (message or "").lower()
 
     if "tomorrow" in text:
-        return (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        return (
+            datetime.now() + timedelta(days=1)
+        ).strftime("%Y-%m-%d")
 
     if "today" in text:
         return datetime.now().strftime("%Y-%m-%d")
@@ -198,18 +266,20 @@ def detect_deadline(message):
 
 
 # ============================================================
-# 5. GROQ SUMMARIZATION AND SAVE MESSAGE
+# 6. GROQ SUMMARIZATION
 # ============================================================
 
 def summarize_with_groq(message):
-    """Generate an intelligent summary using Groq AI."""
-
+    """
+    Generate a summary only when explicitly requested by the user.
+    This function is not called during Gmail import or classification.
+    """
     api_key = os.environ.get("GROQ_API_KEY")
 
     if not api_key:
         raise RuntimeError(
-            "Groq API key is missing. "
-            "Add GROQ_API_KEY in Render environment variables."
+            "Groq API key is missing. Add GROQ_API_KEY "
+            "in Render environment variables."
         )
 
     client = Groq(api_key=api_key)
@@ -223,18 +293,18 @@ def summarize_with_groq(message):
                     "You are the optional summarization engine of MindSort AI. "
                     "Read the entire message carefully. Create a concise, "
                     "meaningful summary in simple language. Preserve names, "
-                    "dates, deadlines, requirements and decisions. "
-                    "Identify action items when present. Do not invent facts. "
-                    "Use clear Markdown headings and bullet points."
-                )
+                    "dates, deadlines, requirements and decisions. Identify "
+                    "action items when present. Do not invent facts. Use clear "
+                    "Markdown headings and bullet points."
+                ),
             },
             {
                 "role": "user",
-                "content": "Summarize this message:\n\n" + message
-            }
+                "content": "Summarize this message:\n\n" + message,
+            },
         ],
         max_completion_tokens=800,
-        reasoning_effort="low"
+        reasoning_effort="low",
     )
 
     summary = response.choices[0].message.content
@@ -244,21 +314,151 @@ def summarize_with_groq(message):
 
     return summary.strip()
 
+
+def organize_message(message, request: gr.Request):
+    """
+    Analyze and save a manually submitted message, then summarize it.
+    This runs only after the user presses the Summarize button.
+    """
+    user_id = current_user_id(request)
+
+    if not user_id:
+        return LOGIN_AGAIN
+
+    message = (message or "").strip()
+
+    if not message:
+        return "Please paste a message before clicking Summarize."
+
+    if len(message) > MAX_MESSAGE_LENGTH:
+        return (
+            f"Your message is too long. Please keep it under "
+            f"{MAX_MESSAGE_LENGTH} characters."
+        )
+
+    category_name, confidence = classify_message(message)
+    folder_name = folders.classify_folder(
+        "",
+        message,
+        user_id=user_id,
+    )
+    priority = detect_priority(message)
+    task = detect_task(message)
+    deadline = detect_deadline(message)
+
+    # Save/update this user's manually submitted message without creating
+    # a new duplicate every time the same message is summarized.
+    conn = connect_db()
+
+    try:
+        existing = conn.execute(
+            """
+            SELECT id
+            FROM messages
+            WHERE user_id = %s
+              AND message = %s
+              AND gmail_message_id IS NULL
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (user_id, message),
+        ).fetchone()
+
+        created_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        if existing:
+            conn.execute(
+                """
+                UPDATE messages
+                SET category = %s,
+                    is_task = %s,
+                    deadline = %s,
+                    priority = %s
+                WHERE id = %s AND user_id = %s
+                """,
+                (
+                    category_name,
+                    task,
+                    deadline,
+                    priority,
+                    existing["id"],
+                    user_id,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO messages
+                (user_id, message, category, is_task, deadline,
+                 priority, completed, created_at)
+                VALUES (%s, %s, %s, %s, %s, %s, 0, %s)
+                """,
+                (
+                    user_id,
+                    message,
+                    category_name,
+                    task,
+                    deadline,
+                    priority,
+                    created_at,
+                ),
+            )
+
+        conn.commit()
+
+    finally:
+        conn.close()
+
+    # Summarization is deliberately separate from the organization logic.
+    try:
+        summary = summarize_with_groq(message)
+    except Exception as error:
+        return (
+            "## Message organized successfully\n\n"
+            f"- **AI category:** {category_name} ({confidence}% confidence)\n"
+            f"- **Suggested folder:** {folder_name}\n"
+            f"- **Priority:** {priority}\n"
+            f"- **Task detected:** {task}\n"
+            f"- **Deadline:** {deadline}\n\n"
+            "## Summarization unavailable\n\n"
+            f"{escape(str(error)[:500])}\n\n"
+            "Your message was still categorized and saved."
+        )
+
+    return (
+        "## Summary\n\n"
+        f"{summary}\n\n"
+        "---\n"
+        "## Message organization\n\n"
+        f"- **AI category:** {category_name} ({confidence}% confidence)\n"
+        f"- **Suggested folder:** {folder_name}\n"
+        f"- **Priority:** {priority}\n"
+        f"- **Task detected:** {task}\n"
+        f"- **Deadline:** {deadline}\n"
+    )
+
+
 # ============================================================
-# 6. TASKS AND REMINDERS
+# 7. TASKS AND REMINDERS
 # ============================================================
 
 def get_reminders(request: gr.Request):
     user_id = current_user_id(request)
+
     if not user_id:
         return LOGIN_AGAIN
 
-    df = read_df("""
+    df = read_df(
+        """
         SELECT id, message, deadline, priority
         FROM messages
-        WHERE user_id = %s AND is_task = 'Yes' AND completed = 0
+        WHERE user_id = %s
+          AND is_task = 'Yes'
+          AND completed = 0
         ORDER BY id DESC
-    """, (user_id,))
+        """,
+        (user_id,),
+    )
 
     if df.empty:
         return "No pending tasks found."
@@ -268,6 +468,7 @@ def get_reminders(request: gr.Request):
 
 def complete_task(task_id, request: gr.Request):
     user_id = current_user_id(request)
+
     if not user_id:
         return LOGIN_AGAIN
 
@@ -280,25 +481,43 @@ def complete_task(task_id, request: gr.Request):
         return "Please enter a valid task ID."
 
     conn = connect_db()
+
     try:
         cur = conn.execute(
-            "UPDATE messages SET completed = 1 WHERE id = %s AND user_id = %s",
-            (task_id, user_id)
+            """
+            UPDATE messages
+            SET completed = 1
+            WHERE id = %s
+              AND user_id = %s
+              AND is_task = 'Yes'
+            """,
+            (task_id, user_id),
         )
         changed = cur.rowcount
         conn.commit()
+
     finally:
         conn.close()
 
-    return "Task marked as completed." if changed else "Task ID not found."
+    return (
+        "Task marked as completed."
+        if changed
+        else "Task ID not found in your pending tasks."
+    )
 
 
 # ============================================================
-# 7. SEARCH AND FILTERS
+# 8. SEARCH AND FILTERS
 # ============================================================
 
-def advanced_search(keyword, category_name, priority_name, request: gr.Request):
+def advanced_search(
+    keyword,
+    category_name,
+    priority_name,
+    request: gr.Request,
+):
     user_id = current_user_id(request)
+
     if not user_id:
         return pd.DataFrame()
 
@@ -314,11 +533,11 @@ def advanced_search(keyword, category_name, priority_name, request: gr.Request):
         query += " AND message ILIKE %s"
         values.append("%" + keyword.strip() + "%")
 
-    if category_name != "All":
+    if category_name and category_name != "All":
         query += " AND category = %s"
         values.append(category_name)
 
-    if priority_name != "All":
+    if priority_name and priority_name != "All":
         query += " AND priority = %s"
         values.append(priority_name)
 
@@ -328,29 +547,36 @@ def advanced_search(keyword, category_name, priority_name, request: gr.Request):
 
 
 # ============================================================
-# 8. DASHBOARD
+# 9. DASHBOARD
 # ============================================================
 
 def dashboard(request: gr.Request):
     user_id = current_user_id(request)
+
     if not user_id:
         return LOGIN_AGAIN
 
-    df = read_df("SELECT * FROM messages WHERE user_id = %s", (user_id,))
+    df = read_df(
+        "SELECT * FROM messages WHERE user_id = %s",
+        (user_id,),
+    )
 
     if df.empty:
-        return "No messages available yet. Summarize a message first."
+        return (
+            "No messages available yet. Import your Gmail inbox "
+            "or summarize a message first."
+        )
 
     total = len(df)
-    tasks = len(df[df["is_task"] == "Yes"])
-    completed = len(df[df["completed"] == 1])
+    task_df = df[df["is_task"] == "Yes"]
+    tasks = len(task_df)
+    completed = len(task_df[task_df["completed"] == 1])
     pending = tasks - completed
 
-    category_counts = df["category"].value_counts()
-    priority_counts = df["priority"].value_counts()
+    category_counts = df["category"].fillna("Uncategorized").value_counts()
+    priority_counts = df["priority"].fillna("Normal").value_counts()
 
-    return f"""
-# MindSort AI Dashboard
+    return f"""# MindSort AI Dashboard
 
 | Metric | Count |
 |---|---:|
@@ -370,7 +596,7 @@ def dashboard(request: gr.Request):
 
 
 # ============================================================
-# 9. GMAIL OAUTH AND READ-ONLY INBOX IMPORT (per user)
+# 10. GMAIL OAUTH AND READ-ONLY INBOX IMPORT
 # ============================================================
 
 def make_google_flow(state=None):
@@ -379,8 +605,8 @@ def make_google_flow(state=None):
 
     if not client_id or not client_secret:
         raise RuntimeError(
-            "Google OAuth is not configured. Add GOOGLE_CLIENT_ID and "
-            "GOOGLE_CLIENT_SECRET in Render environment variables."
+            "Google OAuth is not configured. Add GOOGLE_CLIENT_ID "
+            "and GOOGLE_CLIENT_SECRET in Render environment variables."
         )
 
     client_config = {
@@ -389,17 +615,23 @@ def make_google_flow(state=None):
             "client_secret": client_secret,
             "auth_uri": "https://accounts.google.com/o/oauth2/auth",
             "token_uri": "https://oauth2.googleapis.com/token",
-            "redirect_uris": [GOOGLE_REDIRECT_URI]
+            "redirect_uris": [GOOGLE_REDIRECT_URI],
         }
     }
 
-    flow = Flow.from_client_config(client_config, scopes=GMAIL_SCOPES, state=state)
+    flow = Flow.from_client_config(
+        client_config,
+        scopes=GMAIL_SCOPES,
+        state=state,
+    )
     flow.redirect_uri = GOOGLE_REDIRECT_URI
+
     return flow
 
 
 def start_gmail_connection(account_slot, request: gr.Request):
     user_id = current_user_id(request)
+
     if not user_id:
         return LOGIN_AGAIN
 
@@ -408,29 +640,44 @@ def start_gmail_connection(account_slot, request: gr.Request):
 
     try:
         flow = make_google_flow()
+
         authorization_url, state = flow.authorization_url(
             access_type="offline",
             include_granted_scopes="true",
-            prompt="consent"
+            prompt="consent",
         )
-        for key in [k for k, v in pending_oauth.items()
-                    if time.time() - v["created_at"] > 600]:
+
+        # Remove expired pending OAuth attempts.
+        expired = [
+            key
+            for key, value in pending_oauth.items()
+            if time.time() - value["created_at"] > 600
+        ]
+        for key in expired:
             pending_oauth.pop(key, None)
 
+        # Keep the same Flow object so its PKCE code verifier is retained.
         pending_oauth[state] = {
             "user_id": user_id,
             "account_slot": account_slot,
             "created_at": time.time(),
-            "flow": flow
+            "flow": flow,
         }
+
         return (
-            f"### Connect {account_slot}\n\n"
-            f"[Continue to Google to authorize MindSort AI]({authorization_url})\n\n"
-            "Google will ask you to sign in and approve read-only Gmail access. "
-            "Return here after approval."
+            f"### Connect {escape(account_slot)}\n\n"
+            f"[Continue to Google to authorize MindSort AI]"
+            f"({authorization_url})\n\n"
+            "Google will ask you to sign in and approve read-only Gmail "
+            "access. Return here after approval."
         )
+
     except Exception as error:
-        return f"Could not start Google authorization: {str(error)}"
+        print("GMAIL OAUTH START ERROR:", repr(error), flush=True)
+        return (
+            "Could not start Google authorization: "
+            f"{escape(str(error)[:400])}"
+        )
 
 
 def gmail_oauth_callback(request: Request):
@@ -442,43 +689,64 @@ def gmail_oauth_callback(request: Request):
         return HTMLResponse(
             "<h2>Gmail connection was not approved.</h2>"
             "<p>Return to MindSort AI and try again if you want to connect.</p>",
-            status_code=400
+            status_code=400,
         )
 
     pending = pending_oauth.pop(state, None) if state else None
-    if not pending or time.time() - pending["created_at"] > 600 or not code:
+
+    if (
+        not pending
+        or time.time() - pending["created_at"] > 600
+        or not code
+    ):
         return HTMLResponse(
             "<h2>This authorization link has expired.</h2>"
             "<p>Return to MindSort AI and start the connection again.</p>",
-            status_code=400
+            status_code=400,
         )
 
     if auth.session_user_id(request) != pending["user_id"]:
         return HTMLResponse(
             "<h2>Please log in to MindSort AI first.</h2>"
-            "<p>Log in with the account that started this connection, then try again.</p>",
-            status_code=403
+            "<p>Log in with the account that started this connection, "
+            "then try again.</p>",
+            status_code=403,
         )
 
     try:
+        # Reuse the stored Flow instance: it contains the original PKCE verifier.
         flow = pending["flow"]
         flow.fetch_token(code=code)
         credentials = flow.credentials
 
-        service = build("gmail", "v1", credentials=credentials, cache_discovery=False)
-        profile = service.users().getProfile(userId="me").execute()
-        gmail_address = profile.get("emailAddress", "Connected Google account")
+        service = build(
+            "gmail",
+            "v1",
+            credentials=credentials,
+            cache_discovery=False,
+        )
 
-        gmail_connections[(pending["user_id"], pending["account_slot"])] = {
+        profile = service.users().getProfile(userId="me").execute()
+        gmail_address = profile.get(
+            "emailAddress",
+            "Connected Google account",
+        )
+
+        gmail_connections[
+            (pending["user_id"], pending["account_slot"])
+        ] = {
             "credentials": credentials,
-            "email": gmail_address
+            "email": gmail_address,
         }
+
+        safe_slot = escape(pending["account_slot"])
+        safe_email = escape(gmail_address)
 
         return HTMLResponse(
             "<html><body style='font-family:Arial;padding:32px'>"
             "<h2>Gmail connected successfully!</h2>"
-            f"<p>{escape(pending['account_slot'])} is connected as "
-            f"<b>{escape(gmail_address)}</b>.</p>"
+            f"<p>{safe_slot} is connected as "
+            f"<b>{safe_email}</b>.</p>"
             "<p><a href='/app/'>Return to MindSort AI</a></p>"
             "</body></html>"
         )
@@ -487,83 +755,121 @@ def gmail_oauth_callback(request: Request):
         print("GMAIL OAUTH CALLBACK ERROR:", repr(err), flush=True)
         return HTMLResponse(
             "<h2>Could not complete Gmail connection.</h2>"
-            "<p>Check the Render logs for the error.</p>",
-            status_code=400
+            "<p>Check the Render logs for the error, then reconnect.</p>",
+            status_code=400,
         )
 
 
 def gmail_connection_status(request: gr.Request):
     user_id = current_user_id(request)
+
     if not user_id:
         return LOGIN_AGAIN
 
     lines = ["## Gmail connections"]
+
     for slot in GMAIL_SLOTS:
         connection = gmail_connections.get((user_id, slot))
+
         if connection:
-            lines.append(f"- **{slot}:** Connected ({connection['email']})")
+            lines.append(
+                f"- **{slot}:** Connected ({connection['email']})"
+            )
         else:
             lines.append(f"- **{slot}:** Not connected")
+
     lines.append(
         "\nConnections are held in memory for this running server. "
-        "If Render restarts or redeploys, connect again."
+        "If Render restarts or redeploys, connect Gmail again."
     )
+
     return "\n".join(lines)
 
 
 def decode_gmail_body(payload):
-    """Extract plain-text email content; attachments are never downloaded."""
+    """Extract plain-text email content. Attachments are not downloaded."""
     chunks = []
 
     def walk(part):
         mime_type = part.get("mimeType", "")
         body = part.get("body", {})
         data = body.get("data")
+
         if mime_type == "text/plain" and data:
             try:
-                decoded = base64.urlsafe_b64decode(data + "==").decode(
-                    "utf-8", errors="replace"
-                )
+                decoded = base64.urlsafe_b64decode(
+                    data + "=="
+                ).decode("utf-8", errors="replace")
                 chunks.append(decoded)
             except Exception:
                 pass
+
         for child in part.get("parts", []):
             walk(child)
 
-    walk(payload)
+    walk(payload or {})
     return "\n".join(chunks).strip()
 
 
-def fetch_and_organize_gmail(account_slot, max_emails, request: gr.Request):
+def fetch_and_organize_gmail(
+    account_slot,
+    max_emails,
+    request: gr.Request,
+):
+    """
+    Import and categorize recent inbox emails.
+    IMPORTANT: This function never calls Groq or summarizes messages.
+    """
     user_id = current_user_id(request)
+
     if not user_id:
         return LOGIN_AGAIN
 
+    if account_slot not in GMAIL_SLOTS:
+        return "Please choose a valid Gmail account slot."
+
     connection = gmail_connections.get((user_id, account_slot))
+
     if not connection:
-        return f"**{account_slot} is not connected yet.** Use the Connect button first."
+        return (
+            f"**{account_slot} is not connected yet.** "
+            "Use the Connect button first."
+        )
 
     conn = None
+
     try:
         max_emails = int(max_emails or 10)
         max_emails = max(1, min(max_emails, 100))
+
         service = build(
-            "gmail", "v1", credentials=connection["credentials"],
-            cache_discovery=False
+            "gmail",
+            "v1",
+            credentials=connection["credentials"],
+            cache_discovery=False,
         )
 
         message_refs = []
         page_token = None
+
         while len(message_refs) < max_emails:
             response = service.users().messages().list(
-                userId="me", labelIds=["INBOX"],
-                maxResults=min(100, max_emails - len(message_refs)),
-                pageToken=page_token
+                userId="me",
+                labelIds=["INBOX"],
+                maxResults=min(
+                    100,
+                    max_emails - len(message_refs),
+                ),
+                pageToken=page_token,
             ).execute()
+
             message_refs.extend(response.get("messages", []))
             page_token = response.get("nextPageToken")
+
             if not page_token:
                 break
+
+        message_refs = message_refs[:max_emails]
 
         if not message_refs:
             return f"No inbox messages found in {account_slot}."
@@ -571,33 +877,59 @@ def fetch_and_organize_gmail(account_slot, max_emails, request: gr.Request):
         imported = 0
         skipped = 0
         results = []
+
         conn = connect_db()
         cursor = conn.cursor()
         email = connection["email"]
 
         for ref in message_refs:
-            if folders.has_card(cursor, user_id, email, ref["id"]):
+            if folders.has_card(
+                cursor,
+                user_id,
+                email,
+                ref["id"],
+            ):
                 skipped += 1
                 continue
 
             item = service.users().messages().get(
-                userId="me", id=ref["id"], format="full"
+                userId="me",
+                id=ref["id"],
+                format="full",
             ).execute()
+
             headers = {
                 h.get("name", "").lower(): h.get("value", "")
                 for h in item.get("payload", {}).get("headers", [])
             }
+
             subject = headers.get("subject", "(No subject)")
             sender = headers.get("from", "Unknown sender")
             body = decode_gmail_body(item.get("payload", {}))
             snippet = item.get("snippet", "")
-            content = f"Subject: {subject}\nFrom: {sender}\n\n{body or snippet}"
-            content = content[:MAX_MESSAGE_LENGTH]
+
+            content = (
+                f"Subject: {subject}\n"
+                f"From: {sender}\n\n"
+                f"{body or snippet}"
+            )[:MAX_MESSAGE_LENGTH]
+
+            internal_ms = int(item.get("internalDate", 0) or 0)
+            received = (
+                datetime.fromtimestamp(internal_ms / 1000)
+                if internal_ms
+                else datetime.now()
+            )
 
             folders.save_folder_card(
-                cursor, user_id, email, item["id"], subject, sender,
+                cursor,
+                user_id,
+                email,
+                item["id"],
+                subject,
+                sender,
                 body or snippet,
-                datetime.fromtimestamp(int(item.get("internalDate", 0)) / 1000)
+                received,
             )
 
             category_name, confidence = classify_message(content)
@@ -605,83 +937,127 @@ def fetch_and_organize_gmail(account_slot, max_emails, request: gr.Request):
             task = detect_task(content)
             deadline = detect_deadline(content)
 
-            cursor.execute("""
+            cursor.execute(
+                """
                 INSERT INTO messages
                 (user_id, message, category, is_task, deadline, priority,
-                 created_at, gmail_account, gmail_message_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 completed, created_at, gmail_account, gmail_message_id)
+                VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s, %s)
                 ON CONFLICT DO NOTHING
-            """, (
-                user_id, content, category_name, task, deadline, priority,
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                email, item["id"]
-            ))
+                """,
+                (
+                    user_id,
+                    content,
+                    category_name,
+                    task,
+                    deadline,
+                    priority,
+                    received.strftime("%Y-%m-%d %H:%M:%S"),
+                    email,
+                    item["id"],
+                ),
+            )
 
             if cursor.rowcount:
                 imported += 1
                 results.append(
-                    f"- **{subject[:100]}** — {category_name}, "
-                    f"{priority} priority, Task: {task} "
+                    f"- **{escape(subject[:100])}** — "
+                    f"{category_name}, {priority} priority, "
+                    f"Task: {task} "
                     f"(AI confidence {confidence}%)"
                 )
             else:
                 skipped += 1
 
         conn.commit()
+
         summary = [
-            f"## Gmail organization complete: {account_slot}",
-            f"- Account: **{email}**",
+            f"## Gmail organization complete: {escape(account_slot)}",
+            f"- Account: **{escape(email)}**",
             f"- New messages organized: **{imported}**",
             f"- Already imported: **{skipped}**",
             "- Gmail mailbox changes: **None (read-only access)**",
-            "\n### Results"
+            "- Summarization: **Not run. You choose what to summarize.**",
+            "\n### Results",
         ]
+
         return "\n".join(summary + results)
 
     except Exception as error:
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
         print("GMAIL FETCH ERROR:", repr(error), flush=True)
+
         return (
             "Gmail could not be read. Check the connection and try again. "
-            f"Technical detail: {str(error)[:300]}"
+            f"Technical detail: {escape(str(error)[:300])}"
         )
+
     finally:
         if conn is not None:
             conn.close()
 
 
 # ============================================================
-# 10. APPLICATION TESTS
+# 11. APPLICATION TESTS
 # ============================================================
 
 def run_tests():
     tests = []
 
     try:
-        category_name, confidence = classify_message("Complete mathematics homework")
-        tests.append(("AI classification", category_name == "Study"))
-        tests.append(("Priority detection", detect_priority("Urgent assignment") == "High"))
-        tests.append(("Task detection", detect_task("Submit assignment") == "Yes"))
+        category_name, confidence = classify_message(
+            "Complete mathematics homework"
+        )
+        tests.append((
+            "AI classification",
+            category_name == "Study",
+        ))
+
+        tests.append((
+            "Priority detection",
+            detect_priority("Urgent assignment") == "High",
+        ))
+
+        tests.append((
+            "Task detection",
+            detect_task("Submit assignment") == "Yes",
+        ))
+
         tests.append((
             "Deadline detection",
-            detect_deadline("Complete this tomorrow") != "Not specified"
+            detect_deadline("Complete this tomorrow") != "Not specified",
         ))
+
         stored = auth.hash_password("a-long-test-password")
         tests.append((
             "Password hashing",
             auth.check_password("a-long-test-password", stored)
-            and not auth.check_password("wrong", stored)
+            and not auth.check_password("wrong", stored),
         ))
+
         tests.append((
             "Folder classification",
-            folders.classify_folder("National Hackathon", "Register for the hackathon") == "Hackathon"
+            folders.classify_folder(
+                "National Hackathon",
+                "Register for the hackathon",
+            ) == "Hackathon",
         ))
 
         conn = connect_db()
+
         try:
             conn.execute("SELECT * FROM messages LIMIT 1").fetchall()
             conn.execute("SELECT * FROM users LIMIT 1").fetchall()
+            conn.execute("SELECT * FROM folder_cards LIMIT 1").fetchall()
+            conn.execute("SELECT * FROM training_examples LIMIT 1").fetchall()
         finally:
             conn.close()
+
         tests.append(("Database connection (PostgreSQL)", True))
 
     except Exception as error:
@@ -694,91 +1070,146 @@ def run_tests():
 
 
 # ============================================================
-# 11. CSV EXPORT (own data only)
+# 12. CSV EXPORT (CURRENT USER'S DATA ONLY)
 # ============================================================
 
 def export_messages(request: gr.Request):
     user_id = current_user_id(request)
+
     if not user_id:
         return None
 
     df = read_df(
-        "SELECT id, message, category, is_task, deadline, priority, completed, "
-        "created_at, gmail_account FROM messages WHERE user_id = %s ORDER BY id DESC",
-        (user_id,)
+        """
+        SELECT id, message, category, is_task, deadline, priority,
+               completed, created_at, gmail_account
+        FROM messages
+        WHERE user_id = %s
+        ORDER BY id DESC
+        """,
+        (user_id,),
     )
 
     if df.empty:
         return None
 
     with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".csv", prefix="MindSort_AI_Export_",
-        delete=False, encoding="utf-8-sig", newline=""
+        mode="w",
+        suffix=".csv",
+        prefix="MindSort_AI_Export_",
+        delete=False,
+        encoding="utf-8-sig",
+        newline="",
     ) as file:
         df.to_csv(file.name, index=False)
         return file.name
 
 
 # ============================================================
-# 12. DEPLOYMENT INFORMATION
+# 13. DEPLOYMENT INFORMATION
 # ============================================================
 
 def deployment_information():
-    return """
-## Deployment checklist
+    return """## Deployment checklist
 
 - Every person signs up with their own username and password.
-- Accounts, messages and folders are stored in Neon PostgreSQL
-  (DATABASE_URL), so they survive Render redeploys.
-- Messages, folders and Gmail connections are private to each user.
+- Accounts, messages and folders are stored in Neon PostgreSQL (`DATABASE_URL`).
+- Messages, folders and training examples are private to each user.
 - Gmail uses official Google OAuth with read-only permission.
-- Gmail connections are kept in server memory. Reconnect Gmail after
-  a Render restart or redeploy.
-- Set MINDSORT_SECRET_KEY so logins survive restarts.
-- Set MINDSORT_INVITE_CODE to limit who can create an account.
-- While Google's consent screen is in Testing mode, add each person's
-  Gmail address as a test user in Google Cloud.
+- Gmail import categorizes messages. It does not summarize them.
+- Groq is used only when a user clicks the Summarize button.
+- Gmail connections are kept in server memory. Reconnect Gmail after a Render restart or redeploy.
+- Set `MINDSORT_SECRET_KEY` so login sessions survive restarts.
+- Set `MINDSORT_INVITE_CODE` if you want to restrict account creation.
+- Set `GROQ_API_KEY` to enable optional summarization.
+- While Google's consent screen is in Testing mode, add each person's Gmail address as a test user in Google Cloud.
 
-Gmail import processes up to 100 recent inbox messages per run. It does not
-send, delete, archive, or modify Gmail messages. WhatsApp is not connected.
+Gmail import processes up to 100 recent inbox messages per run. It does not send, delete, archive, or modify Gmail messages. Attachments are not downloaded. WhatsApp is not connected.
 """
 
 
 # ============================================================
-# 13. FOLDERS TAB HANDLERS
+# 14. FOLDERS TAB HANDLERS
 # ============================================================
 
 def folders_refresh(account, request: gr.Request):
     user_id = current_user_id(request)
+
+    if not user_id:
+        return (
+            gr.update(choices=[], value=None),
+            gr.update(choices=[], value=None),
+            folders.message_html(LOGIN_AGAIN),
+        )
+
     accounts = folders.list_accounts(user_id)
+
     if account not in accounts:
         account = accounts[0] if accounts else None
+
     choices = folders.folder_choices(user_id, account)
-    page = "" if choices else folders.message_html(
-        "No folders yet. Go to the Gmail tab, fetch your inbox, then press Refresh folders."
+
+    page = (
+        ""
+        if choices
+        else folders.message_html(
+            "No folders yet. Go to the Gmail tab, fetch your inbox, "
+            "then press Refresh folders."
+        )
     )
-    return (gr.update(choices=accounts, value=account),
-            gr.update(choices=choices, value=None), page)
+
+    return (
+        gr.update(choices=accounts, value=account),
+        gr.update(choices=choices, value=None),
+        page,
+    )
 
 
 def folders_change_account(account, request: gr.Request):
     user_id = current_user_id(request)
-    return (gr.update(choices=folders.folder_choices(user_id, account), value=None),
-            folders.message_html("Choose a folder to see its emails."))
+
+    if not user_id:
+        return (
+            gr.update(choices=[], value=None),
+            folders.message_html(LOGIN_AGAIN),
+        )
+
+    return (
+        gr.update(
+            choices=folders.folder_choices(user_id, account),
+            value=None,
+        ),
+        folders.message_html("Choose a folder to see its emails."),
+    )
 
 
-def folders_show(account, folder_label, keyword, sort_by, request: gr.Request):
-    return folders.render_folder(current_user_id(request), account,
-                                 folder_label, keyword, sort_by)
+def folders_show(
+    account,
+    folder_label,
+    keyword,
+    sort_by,
+    request: gr.Request,
+):
+    return folders.render_folder(
+        current_user_id(request),
+        account,
+        folder_label,
+        keyword,
+        sort_by,
+    )
 
 
 def who_am_i(request: gr.Request):
     name = escape(current_username(request))
+
+    if not name:
+        return "Please refresh the page and log in again."
+
     return f"Signed in as **{name}** &nbsp;|&nbsp; [Log out](/logout)"
 
 
 # ============================================================
-# PERSONAL TRAINING CENTER HANDLERS
+# 15. PERSONAL TRAINING CENTER HANDLERS
 # ============================================================
 
 def training_refresh(request: gr.Request):
@@ -787,8 +1218,8 @@ def training_refresh(request: gr.Request):
     if not user_id:
         return (
             gr.update(choices=[], value=None),
-            "Please log in again.",
-            LOGIN_AGAIN
+            LOGIN_AGAIN,
+            LOGIN_AGAIN,
         )
 
     choices = folders.training_card_choices(user_id)
@@ -802,210 +1233,370 @@ def training_refresh(request: gr.Request):
 
     summary = folders.training_summary(user_id)
 
-    return gr.update(choices=choices, value=selected), details, summary
+    return (
+        gr.update(choices=choices, value=selected),
+        details,
+        summary,
+    )
 
 
 def training_select_card(card_id, request: gr.Request):
     user_id = current_user_id(request)
+
     if not user_id:
         return LOGIN_AGAIN
+
     return folders.get_training_card(user_id, card_id)
 
 
-def training_save_correction(card_id, target_folder, request: gr.Request):
+def training_save_correction(
+    card_id,
+    target_folder,
+    request: gr.Request,
+):
     user_id = current_user_id(request)
+
     if not user_id:
         return LOGIN_AGAIN
-    return folders.correct_card(user_id, card_id, target_folder)
+
+    return folders.correct_card(
+        user_id,
+        card_id,
+        target_folder,
+    )
 
 
 def training_reclassify(request: gr.Request):
     user_id = current_user_id(request)
+
     if not user_id:
         return LOGIN_AGAIN
+
     return folders.reclassify_user_cards(user_id)
 
 
 def training_update_summary(request: gr.Request):
     user_id = current_user_id(request)
+
     if not user_id:
         return LOGIN_AGAIN
+
     return folders.training_summary(user_id)
 
 
 # ============================================================
-# 14. GRADIO USER INTERFACE
+# 16. GRADIO USER INTERFACE
 # ============================================================
 
-with gr.Blocks(title="MindSort AI", theme=gr.themes.Soft()) as app:
+with gr.Blocks(
+    title="MindSort AI",
+    theme=gr.themes.Soft(),
+) as app:
 
     gr.Markdown("""
-    # 🧠 MindSort AI
-    ### Your intelligent message summarizer and organizer
+# 🧠 MindSort AI
+### Your intelligent email and message organizer
 
-    Summarize messages, manage tasks and explore your productivity.
-    """)
+MindSort organizes messages into useful categories, detects tasks,
+priorities and deadlines, and lets you choose which messages to summarize.
+Gmail importing never summarizes your emails automatically.
+""")
+
     who_md = gr.Markdown()
 
     with gr.Tabs():
 
+        # ----------------------------------------------------
         # SUMMARIZE
+        # ----------------------------------------------------
         with gr.Tab("📝 Summarize"):
             gr.Markdown(
-                "Paste an email, notice or message and get the key points, "
-                "dates and folder."
+                "Paste an email, notice or message below. "
+                "When you click **Summarize**, MindSort categorizes it, "
+                "detects useful task information and asks Groq to summarize "
+                "that selected message."
             )
+
             message = gr.Textbox(
                 label="Paste your text here",
                 placeholder="Paste the full email or message...",
                 lines=8,
-                max_lines=15
+                max_lines=15,
+                max_length=MAX_MESSAGE_LENGTH,
             )
-            summarize_button = gr.Button("Summarize", variant="primary")
-            summarize_output = gr.Markdown()
-            summarize_button.click(organize_message, inputs=message, outputs=summarize_output)
 
+            summarize_button = gr.Button(
+                "Summarize selected message",
+                variant="primary",
+            )
+
+            summarize_output = gr.Markdown()
+
+            summarize_button.click(
+                organize_message,
+                inputs=message,
+                outputs=summarize_output,
+            )
+
+        # ----------------------------------------------------
         # TASKS
+        # ----------------------------------------------------
         with gr.Tab("📋 Tasks"):
             gr.Markdown("## Pending tasks")
+
             task_button = gr.Button("Refresh Tasks")
             task_output = gr.Textbox(lines=12)
-            task_button.click(get_reminders, outputs=task_output)
 
-            task_id = gr.Number(label="Task ID to complete", precision=0)
+            task_button.click(
+                get_reminders,
+                outputs=task_output,
+            )
+
+            task_id = gr.Number(
+                label="Task ID to complete",
+                precision=0,
+            )
             complete_button = gr.Button("Mark Completed")
             complete_output = gr.Textbox()
-            complete_button.click(complete_task, inputs=task_id, outputs=complete_output)
 
+            complete_button.click(
+                complete_task,
+                inputs=task_id,
+                outputs=complete_output,
+            )
+
+        # ----------------------------------------------------
         # SEARCH
+        # ----------------------------------------------------
         with gr.Tab("🔍 Search"):
             keyword = gr.Textbox(label="Search keyword")
+
             category = gr.Dropdown(
-                ["All", "Study", "Hackathon", "Events", "Work", "Home"],
-                value="All", label="Category"
+                [
+                    "All",
+                    "Study",
+                    "Hackathon",
+                    "Events",
+                    "Work",
+                    "Home",
+                ],
+                value="All",
+                label="Category",
             )
+
             priority = gr.Dropdown(
                 ["All", "High", "Medium", "Low", "Normal"],
-                value="All", label="Priority"
+                value="All",
+                label="Priority",
             )
+
             search_button = gr.Button("Search")
             search_output = gr.Dataframe()
+
             search_button.click(
                 advanced_search,
                 inputs=[keyword, category, priority],
-                outputs=search_output
+                outputs=search_output,
             )
 
+        # ----------------------------------------------------
         # DASHBOARD
+        # ----------------------------------------------------
         with gr.Tab("📊 Dashboard"):
             dashboard_button = gr.Button("Refresh Dashboard")
             dashboard_output = gr.Markdown()
-            dashboard_button.click(dashboard, outputs=dashboard_output)
 
+            dashboard_button.click(
+                dashboard,
+                outputs=dashboard_output,
+            )
+
+        # ----------------------------------------------------
         # EXPORT
+        # ----------------------------------------------------
         with gr.Tab("📥 Export"):
             export_button = gr.Button("Export CSV")
             export_output = gr.File()
-            export_button.click(export_messages, outputs=export_output)
 
+            export_button.click(
+                export_messages,
+                outputs=export_output,
+            )
+
+        # ----------------------------------------------------
         # GMAIL
+        # ----------------------------------------------------
         with gr.Tab("📧 Gmail"):
             gr.Markdown("""
-            ## Connect your Gmail accounts
-            Connect up to two accounts. MindSort AI reads recent inbox messages,
-            categorizes them, and detects tasks, priority, and deadlines.
+## Connect your Gmail accounts
 
-            **Permission:** Read-only. MindSort AI cannot send, delete, archive,
-            or modify your Gmail messages.
-            """)
+Connect up to two accounts. MindSort reads recent inbox messages,
+categorizes them, and detects tasks, priority and deadlines.
+
+**Permission:** Read-only. MindSort cannot send, delete, archive,
+or modify your Gmail messages. Importing does not run summarization.
+""")
 
             gmail_account = gr.Radio(
-                list(GMAIL_SLOTS), value="Gmail account 1",
-                label="Choose which account to connect"
+                list(GMAIL_SLOTS),
+                value="Gmail account 1",
+                label="Choose which account to connect",
             )
-            connect_gmail_button = gr.Button("Connect selected Gmail account", variant="primary")
+
+            connect_gmail_button = gr.Button(
+                "Connect selected Gmail account",
+                variant="primary",
+            )
             gmail_connect_output = gr.Markdown()
+
             connect_gmail_button.click(
-                start_gmail_connection, inputs=gmail_account, outputs=gmail_connect_output
+                start_gmail_connection,
+                inputs=gmail_account,
+                outputs=gmail_connect_output,
             )
 
             status_button = gr.Button("Refresh connection status")
             gmail_status_output = gr.Markdown()
-            status_button.click(gmail_connection_status, outputs=gmail_status_output)
+
+            status_button.click(
+                gmail_connection_status,
+                outputs=gmail_status_output,
+            )
 
             gr.Markdown("---\n## Organize inbox messages")
+
             fetch_account = gr.Dropdown(
-                list(GMAIL_SLOTS), value="Gmail account 1",
-                label="Select connected inbox"
+                list(GMAIL_SLOTS),
+                value="Gmail account 1",
+                label="Select connected inbox",
             )
+
             email_count = gr.Slider(
-                minimum=1, maximum=100, value=25, step=1,
-                label="Number of recent inbox messages to process"
+                minimum=1,
+                maximum=100,
+                value=25,
+                step=1,
+                label="Number of recent inbox messages to process",
             )
-            fetch_button = gr.Button("Fetch and organize inbox")
+
+            fetch_button = gr.Button(
+                "Fetch and organize inbox",
+                variant="primary",
+            )
             fetch_output = gr.Markdown()
+
             fetch_button.click(
                 fetch_and_organize_gmail,
                 inputs=[fetch_account, email_count],
-                outputs=fetch_output
+                outputs=fetch_output,
             )
 
+        # ----------------------------------------------------
         # FOLDERS
+        # ----------------------------------------------------
         with gr.Tab("📁 Folders"):
-            gr.Markdown("Pick an account, then click a folder to open it.")
+            gr.Markdown(
+                "Pick an account, then choose a folder to open its emails. "
+                "Touch an email subject to open that message in Gmail."
+            )
+
             with gr.Row():
-                fc_account = gr.Dropdown(choices=[], label="Gmail account")
+                fc_account = gr.Dropdown(
+                    choices=[],
+                    label="Gmail account",
+                )
                 fc_refresh = gr.Button("Refresh folders")
-            fc_folders = gr.Radio(choices=[], label="Folders")
+
+            fc_folders = gr.Radio(
+                choices=[],
+                label="Folders",
+            )
+
             with gr.Row():
                 fc_keyword = gr.Textbox(label="Search keyword")
                 fc_sort = gr.Dropdown(
-                    folders.SORT_OPTIONS, value=folders.SORT_OPTIONS[0], label="Sort by"
+                    folders.SORT_OPTIONS,
+                    value=folders.SORT_OPTIONS[0],
+                    label="Sort by",
                 )
+
             fc_cards = gr.HTML()
 
-            fc_refresh.click(folders_refresh, fc_account, [fc_account, fc_folders, fc_cards])
-            fc_account.change(folders_change_account, fc_account, [fc_folders, fc_cards])
-            show = [fc_account, fc_folders, fc_keyword, fc_sort]
-            fc_folders.change(folders_show, show, fc_cards)
-            fc_keyword.submit(folders_show, show, fc_cards)
-            fc_sort.change(folders_show, show, fc_cards)
+            fc_refresh.click(
+                folders_refresh,
+                inputs=fc_account,
+                outputs=[fc_account, fc_folders, fc_cards],
+            )
 
+            fc_account.change(
+                folders_change_account,
+                inputs=fc_account,
+                outputs=[fc_folders, fc_cards],
+            )
+
+            folder_show_inputs = [
+                fc_account,
+                fc_folders,
+                fc_keyword,
+                fc_sort,
+            ]
+
+            fc_folders.change(
+                folders_show,
+                inputs=folder_show_inputs,
+                outputs=fc_cards,
+            )
+
+            fc_keyword.submit(
+                folders_show,
+                inputs=folder_show_inputs,
+                outputs=fc_cards,
+            )
+
+            fc_sort.change(
+                folders_show,
+                inputs=folder_show_inputs,
+                outputs=fc_cards,
+            )
+
+        # ----------------------------------------------------
         # PERSONAL TRAINING CENTER
+        # ----------------------------------------------------
         with gr.Tab("🧠 Training Center"):
             gr.Markdown("""
-            ## Teach MindSort AI your preferences
+## Teach MindSort AI your preferences
 
-            Select an imported email, choose the correct folder,
-            and save your correction.
+Select an imported email, choose the correct folder, and save your correction.
 
-            Your training examples are private to your account.
-            """)
+Your training examples are private to your account.
+""")
 
             training_refresh_button = gr.Button("Refresh My Emails")
 
             training_email = gr.Dropdown(
                 choices=[],
-                label="Choose an email to correct"
+                label="Choose an email to correct",
             )
 
-            training_details = gr.Markdown("Refresh your emails to begin.")
+            training_details = gr.Markdown(
+                "Refresh your emails to begin."
+            )
 
             training_email.change(
                 training_select_card,
                 inputs=training_email,
-                outputs=training_details
+                outputs=training_details,
             )
 
             training_folder = gr.Dropdown(
                 choices=list(folders.FOLDER_RULES.keys()) + ["Uncategorized"],
                 value="Hackathon",
-                label="Correct folder"
+                label="Correct folder",
             )
 
             training_correct_button = gr.Button(
                 "Save Correction and Learn",
-                variant="primary"
+                variant="primary",
             )
 
             training_result = gr.Markdown()
@@ -1013,29 +1604,33 @@ with gr.Blocks(title="MindSort AI", theme=gr.themes.Soft()) as app:
             training_correct_button.click(
                 training_save_correction,
                 inputs=[training_email, training_folder],
-                outputs=training_result
+                outputs=training_result,
             )
 
             gr.Markdown("---")
             gr.Markdown("## Reclassify older emails")
 
-            training_reclassify_button = gr.Button("Reclassify My Existing Emails")
+            training_reclassify_button = gr.Button(
+                "Reclassify My Existing Emails"
+            )
             training_reclassify_result = gr.Markdown()
 
             training_reclassify_button.click(
                 training_reclassify,
-                outputs=training_reclassify_result
+                outputs=training_reclassify_result,
             )
 
             gr.Markdown("---")
             gr.Markdown("## My personal learning examples")
 
             training_summary_output = gr.Markdown()
-            training_summary_button = gr.Button("Refresh Learning Summary")
+            training_summary_button = gr.Button(
+                "Refresh Learning Summary"
+            )
 
             training_summary_button.click(
                 training_update_summary,
-                outputs=training_summary_output
+                outputs=training_summary_output,
             )
 
             training_refresh_button.click(
@@ -1043,43 +1638,70 @@ with gr.Blocks(title="MindSort AI", theme=gr.themes.Soft()) as app:
                 outputs=[
                     training_email,
                     training_details,
-                    training_summary_output
-                ]
+                    training_summary_output,
+                ],
             )
 
+        # ----------------------------------------------------
         # TESTING
+        # ----------------------------------------------------
         with gr.Tab("🧪 Testing"):
             test_button = gr.Button("Run Tests")
             test_output = gr.Textbox(lines=8)
-            test_button.click(run_tests, outputs=test_output)
 
+            test_button.click(
+                run_tests,
+                outputs=test_output,
+            )
+
+        # ----------------------------------------------------
         # DEPLOYMENT
+        # ----------------------------------------------------
         with gr.Tab("🚀 Deployment"):
-            deployment_button = gr.Button("View Deployment Checklist")
+            deployment_button = gr.Button(
+                "View Deployment Checklist"
+            )
             deployment_output = gr.Markdown()
-            deployment_button.click(deployment_information, outputs=deployment_output)
+
+            deployment_button.click(
+                deployment_information,
+                outputs=deployment_output,
+            )
 
     gr.Markdown("""
-    ---
-    **MindSort AI | Smart Message Management**
-    """)
+---
+**MindSort AI | Smart Message Management**
+""")
 
-    # Runs each time a page opens, for the person who opened it.
-    app.load(who_am_i, None, who_md)
-    app.load(folders_refresh, fc_account, [fc_account, fc_folders, fc_cards])
+    # Refresh identity and folder account list when the app loads.
+    app.load(
+        who_am_i,
+        inputs=None,
+        outputs=who_md,
+    )
+
+    app.load(
+        folders_refresh,
+        inputs=fc_account,
+        outputs=[fc_account, fc_folders, fc_cards],
+    )
 
 
 # ============================================================
-# 15. SERVER: LOGIN PAGES + GRADIO BEHIND LOGIN
+# 17. FASTAPI SERVER, AUTHENTICATION AND GOOGLE CALLBACK
 # ============================================================
 
 server = FastAPI()
 
 secret_key = os.environ.get("MINDSORT_SECRET_KEY")
+
 if not secret_key:
     secret_key = secrets.token_hex(32)
-    print("WARNING: MINDSORT_SECRET_KEY is not set. Everyone will be logged out "
-          "whenever the server restarts.", flush=True)
+    print(
+        "WARNING: MINDSORT_SECRET_KEY is not set. "
+        "Users will be logged out whenever the server restarts.",
+        flush=True,
+    )
 
 server.add_middleware(
     SessionMiddleware,
@@ -1090,17 +1712,20 @@ server.add_middleware(
     https_only=os.environ.get("MINDSORT_ALLOW_HTTP") != "1",
 )
 
-auth.register_routes(server)          # /, /login, /signup, /logout
+auth.register_routes(server)
 
 server.add_api_route(
     "/oauth2callback",
     gmail_oauth_callback,
     methods=["GET"],
-    response_class=HTMLResponse
+    response_class=HTMLResponse,
 )
 
 mounted = gr.mount_gradio_app(
-    server, app, path="/app", auth_dependency=auth.require_user
+    server,
+    app,
+    path="/app",
+    auth_dependency=auth.require_user,
 )
 
 
@@ -1110,5 +1735,5 @@ if __name__ == "__main__":
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 10000)),
         proxy_headers=True,
-        forwarded_allow_ips="*"
+        forwarded_allow_ips="*",
     )
