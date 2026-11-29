@@ -1870,14 +1870,15 @@ for token, key in {
 }.items():
     CUSTOM_CSS = CUSTOM_CSS.replace(token, ACTIVE_VISUAL[key])
 
+# Gradio 6: theme and CSS are supplied when the Blocks app is mounted.
+MINDSORT_THEME = gr.themes.Base(
+    primary_hue="violet",
+    secondary_hue="purple",
+    neutral_hue="slate",
+)
+
 with gr.Blocks(
     title="MindSort AI",
-    theme=gr.themes.Base(
-        primary_hue="violet",
-        secondary_hue="purple",
-        neutral_hue="slate",
-    ),
-    css=CUSTOM_CSS,
 ) as app:
 
     gr.HTML("""
@@ -2466,6 +2467,8 @@ mounted = gr.mount_gradio_app(
     app,
     path="/app",
     auth_dependency=auth.require_user,
+    theme=MINDSORT_THEME,
+    css=CUSTOM_CSS,
 )
 
 
