@@ -19,6 +19,7 @@ import time
 from datetime import datetime, timedelta
 from html import escape
 
+import anthropic
 import gradio as gr
 import pandas as pd
 import uvicorn
@@ -41,6 +42,7 @@ from database import connect_db, read_df
 # ============================================================
 
 MAX_MESSAGE_LENGTH = 5000
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
 GOOGLE_REDIRECT_URI = "https://mindsort-ai.onrender.com/oauth2callback"
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 GMAIL_SLOTS = ("Gmail account 1", "Gmail account 2")
@@ -196,10 +198,55 @@ def detect_deadline(message):
 
 
 # ============================================================
-# 5. ORGANIZE AND SAVE MESSAGE
+# 5. CLAUDE SUMMARIZATION AND SAVE MESSAGE
 # ============================================================
 
+def summarize_with_claude(message):
+    """Generate a complete, meaningful summary with Claude."""
+    api_key = os.environ.get("ANTHROPIC_API_KEY")
+
+    if not api_key:
+        raise RuntimeError(
+            "Claude API key is missing. Add ANTHROPIC_API_KEY "
+            "in Render environment variables."
+        )
+
+    client = anthropic.Anthropic(api_key=api_key)
+
+    response = client.messages.create(
+        model=CLAUDE_MODEL,
+        max_tokens=800,
+        system=(
+            "You are the intelligent summarization engine of MindSort AI. "
+            "Read the entire user-provided message carefully. "
+            "Create a meaningful, concise summary in simple language. "
+            "Preserve important information, names, dates, deadlines, "
+            "requirements and decisions. Identify action items when present. "
+            "Do not invent facts or deadlines. Do not simply copy the original "
+            "sentences. Use clear Markdown headings and bullet points."
+        ),
+        messages=[
+            {
+                "role": "user",
+                "content": "Summarize the following message:\n\n" + message
+            }
+        ]
+    )
+
+    summary = "\n".join(
+        block.text
+        for block in response.content
+        if block.type == "text"
+    ).strip()
+
+    if not summary:
+        raise RuntimeError("Claude returned an empty summary.")
+
+    return summary
+
+
 def organize_message(message, request: gr.Request):
+    """Summarize the submitted text, classify it, and save it for the user."""
     user_id = current_user_id(request)
     if not user_id:
         return LOGIN_AGAIN
@@ -212,20 +259,27 @@ def organize_message(message, request: gr.Request):
     if len(message) > MAX_MESSAGE_LENGTH:
         return f"Please keep the text under {MAX_MESSAGE_LENGTH} characters."
 
-    # Summary: the most important sentences from the pasted text
-    points = folders.extract_key_points(message, limit=5)
-    if not points:
-        points = [message[:250] + ("…" if len(message) > 250 else "")]
+    # Generate the full summary using Claude.
+    try:
+        summary = summarize_with_claude(message)
+    except Exception as error:
+        print("CLAUDE ERROR:", repr(error), flush=True)
+        return (
+            "Claude could not summarize this message. Check your API key "
+            "and model configuration in Render."
+        )
 
-    # Extra details
+    # Analyze the original message for MindSort details.
     folder = folders.classify_folder("", message, user_id)
-    open_iso, close_iso = folders.detect_open_close(message, datetime.now().date())
+    open_iso, close_iso = folders.detect_open_close(
+        message, datetime.now().date()
+    )
     priority = detect_priority(message)
     task = detect_task(message)
     deadline = close_iso or detect_deadline(message)
     category_name, confidence = classify_message(message)
 
-    # Still saved, so Tasks, Search and Dashboard keep working
+    # Save the original message so Tasks, Search and Dashboard keep working.
     conn = connect_db()
     try:
         conn.execute("""
@@ -240,7 +294,6 @@ def organize_message(message, request: gr.Request):
     finally:
         conn.close()
 
-    summary = "\n".join(f"- {p}" for p in points)
     dates = ""
     if open_iso:
         dates += f"- **Opens:** {open_iso}\n"
@@ -252,11 +305,13 @@ def organize_message(message, request: gr.Request):
 
 {summary}
 
-### Details
+### MindSort Details
 
 - **Folder:** {folder}
 - **Priority:** {priority}
 - **Task:** {task}
+- **ML Category:** {category_name}
+- **ML Confidence:** {confidence}%
 {dates or "- **Deadline:** Not specified"}
 """
 
@@ -356,7 +411,7 @@ def dashboard(request: gr.Request):
     df = read_df("SELECT * FROM messages WHERE user_id = %s", (user_id,))
 
     if df.empty:
-        return "No messages available yet. Organize a message first."
+        return "No messages available yet. Summarize a message first."
 
     total = len(df)
     tasks = len(df[df["is_task"] == "Yes"])
@@ -858,9 +913,9 @@ with gr.Blocks(title="MindSort AI", theme=gr.themes.Soft()) as app:
 
     gr.Markdown("""
     # 🧠 MindSort AI
-    ### Your intelligent message organizer
+    ### Your intelligent message summarizer and organizer
 
-    Organize messages, manage tasks and explore your productivity.
+    Summarize messages, manage tasks and explore your productivity.
     """)
     who_md = gr.Markdown()
 
@@ -878,9 +933,9 @@ with gr.Blocks(title="MindSort AI", theme=gr.themes.Soft()) as app:
                 lines=8,
                 max_lines=15
             )
-            organize_button = gr.Button("Summarize", variant="primary")
-            organize_output = gr.Markdown()
-            organize_button.click(organize_message, inputs=message, outputs=organize_output)
+            summarize_button = gr.Button("Summarize", variant="primary")
+            summarize_output = gr.Markdown()
+            summarize_button.click(organize_message, inputs=message, outputs=summarize_output)
 
         # TASKS
         with gr.Tab("📋 Tasks"):
