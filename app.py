@@ -2272,12 +2272,11 @@ html, body {
 body {
     position: relative !important;
     isolation: isolate !important;
-    background:
-      radial-gradient(ellipse at 76% 18%, rgba(91,61,180,.30), transparent 34%),
-      radial-gradient(ellipse at 18% 38%, rgba(30,91,160,.20), transparent 38%),
-      linear-gradient(180deg, #050817 0%, #0a0b25 42%, #15102f 72%, #080b20 100%) !important;
+    background: #050817 !important;
 }
 body::before {
+    content: none !important;
+    /* legacy star layer disabled; .ms-night-scene provides the full scene */
     content: "";
     position: fixed;
     inset: 0;
@@ -2298,6 +2297,8 @@ body::before {
     opacity: .95;
 }
 body::after {
+    content: none !important;
+    /* legacy CSS skyline disabled; .ms-night-scene provides the full scene */
     content: "";
     position: fixed;
     left: 0; right: 0; bottom: 0;
@@ -2323,6 +2324,34 @@ body::after {
       94% bottom, center bottom;
     background-repeat: no-repeat;
     mask-image: linear-gradient(to bottom, transparent 0%, #000 24%);
+}
+/* Full-viewport night scenery: moonlit skyline, stars, windows and water reflections. */
+body::before, body::after { display:none !important; content:none !important; }
+.ms-night-scene {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    z-index: 0 !important;
+    pointer-events: none !important;
+    overflow: hidden !important;
+}
+.ms-night-scene svg { width:100%; height:100%; display:block; }
+.gradio-container .tabs > .tab-nav {
+    overflow: visible !important;
+    flex-wrap: nowrap !important;
+    max-height: none !important;
+}
+.gradio-container .tabs > .tab-nav button[role="tab"] {
+    display: flex !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+}
+.gradio-container .tabs > .tab-nav button[aria-label*="More"],
+.gradio-container .tabs > .tab-nav button[aria-label*="more"],
+.gradio-container .tabs > .tab-nav [data-testid*="overflow"],
+.gradio-container .tabs > .tab-nav [data-testid*="more"] {
+    display: none !important;
 }
 gradio-app, .gradio-container {
     position: relative !important;
@@ -2358,14 +2387,16 @@ gradio-app, .gradio-container {
     border-color: rgba(112,151,255,.27) !important;
 }
 .ms-hero {
-    min-height: 340px !important;
+    position: relative !important;
+    z-index: 2 !important;
+    min-height: 230px !important;
     margin: 4px 0 22px !important;
     padding: 36px 40px !important;
     border: 1px solid rgba(133,157,255,.30) !important;
     border-radius: 25px !important;
     background:
-      radial-gradient(ellipse at 78% 70%, rgba(56,145,255,.20), transparent 36%),
-      linear-gradient(110deg, rgba(8,12,34,.86), rgba(19,18,57,.48) 55%, rgba(10,13,39,.30)) !important;
+      radial-gradient(ellipse at 78% 70%, rgba(56,145,255,.12), transparent 36%),
+      linear-gradient(110deg, rgba(8,12,34,.56), rgba(19,18,57,.20) 55%, rgba(10,13,39,.12)) !important;
     box-shadow: 0 24px 70px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.07) !important;
 }
 .ms-hero::before {
@@ -2396,40 +2427,13 @@ gradio-app, .gradio-container {
 }
 .ms-card-dot { background: #62e4ff !important; box-shadow: 0 0 12px #62e4ff !important; }
 
-.ms-bot {
-    position:absolute; left:50%; top:50%; width:154px; height:174px;
-    transform:translate(-50%,-43%); z-index:4; filter:drop-shadow(0 12px 18px rgba(0,0,0,.45));
-}
-.ms-bot-antenna { position:absolute; left:75px; top:0; width:3px; height:19px; background:#77dfff; box-shadow:0 0 9px #77dfff; }
-.ms-bot-antenna::after { content:""; position:absolute; width:9px; height:9px; border-radius:50%; left:-3px; top:-5px; background:#c5f7ff; box-shadow:0 0 14px #69dfff; }
-.ms-bot-head {
-    position:absolute; left:28px; top:14px; width:100px; height:72px; border-radius:30px 30px 26px 26px;
-    background:linear-gradient(145deg,#f5fbff 0%,#9bbde9 38%,#536fbd 100%);
-    border:2px solid rgba(211,244,255,.9); box-shadow:inset -8px -9px 16px rgba(23,38,104,.48),0 0 23px rgba(76,197,255,.38);
-}
-.ms-bot-head::before { content:""; position:absolute; inset:8px 8px 11px; border-radius:22px; background:linear-gradient(145deg,#07132e,#11194b); border:1px solid rgba(104,222,255,.55); }
-.ms-bot-eye { position:absolute; z-index:2; top:32px; width:13px; height:7px; border-radius:100% 100% 30% 30%; background:#69eaff; box-shadow:0 0 12px #69eaff; }
-.ms-bot-eye:first-child { left:31px; }.ms-bot-eye:nth-child(2) { right:31px; }
-.ms-bot-ear { position:absolute; top:39px; width:13px; height:28px; border-radius:8px; background:linear-gradient(90deg,#4d6fbd,#c4eaff); border:1px solid #83dfff; }
-.ms-bot-ear.left { left:18px; }.ms-bot-ear.right { right:18px; }
-.ms-bot-body {
-    position:absolute; left:42px; top:83px; width:72px; height:64px; border-radius:22px 22px 18px 18px;
-    display:grid; place-items:center; color:#8df1ff; font-size:28px;
-    background:linear-gradient(145deg,#e5f6ff,#7c9fdc 54%,#334e9b);
-    border:2px solid rgba(196,240,255,.85); box-shadow:inset -8px -8px 15px rgba(22,39,103,.45),0 0 18px rgba(72,180,255,.28);
-}
-.ms-bot-body span { text-shadow:0 0 12px #58dfff; }
-.ms-bot-arm { position:absolute; top:94px; width:18px; height:47px; border-radius:14px; background:linear-gradient(90deg,#526eb6,#d7f4ff); border:1px solid rgba(178,229,255,.8); }
-.ms-bot-arm.left { left:26px; transform:rotate(18deg); }.ms-bot-arm.right { right:26px; transform:rotate(-18deg); }
-.ms-bot-platform {
-    position:absolute; left:-24px; bottom:-12px; width:202px; height:27px; border:2px solid rgba(75,205,255,.85);
-    border-radius:50%; transform:rotateX(62deg); box-shadow:0 0 15px #43bfff, inset 0 0 12px rgba(82,196,255,.55);
-}
+/* The visual identity is the night city scenery only — no mascot/robot. */
+.ms-orb-wrap, .ms-bot, .ms-orb, .ms-ring { display:none !important; }
 
 @media (max-width: 700px) {
     body::after { height: 25vh; min-height: 150px; }
-    .ms-hero { min-height: 390px !important; padding: 25px 22px !important; }
-    .ms-orb-wrap { right: 0 !important; top: 72% !important; opacity: .68 !important; }
+    .ms-hero { min-height: 220px !important; padding: 25px 22px !important; }
+    .ms-orb-wrap { display:none !important; }
     .ms-float-card { display: none !important; }
 }
 
@@ -2451,30 +2455,51 @@ with gr.Blocks(
     title="MindSort AI",
 ) as app:
 
-    gr.HTML("""
+    gr.HTML(r"""
+<div class="ms-night-scene" aria-hidden="true">
+<svg viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+  <linearGradient id="nightSky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#030716"/><stop offset=".48" stop-color="#10163b"/><stop offset=".78" stop-color="#211342"/><stop offset="1" stop-color="#080d25"/></linearGradient>
+  <radialGradient id="moonGlow"><stop stop-color="#d9e7ff" stop-opacity=".85"/><stop offset=".22" stop-color="#91a9ff" stop-opacity=".24"/><stop offset="1" stop-color="#718aff" stop-opacity="0"/></radialGradient>
+  <linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#17143c" stop-opacity=".5"/><stop offset="1" stop-color="#030817" stop-opacity=".98"/></linearGradient>
+  <linearGradient id="glassTower" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#25366c"/><stop offset=".5" stop-color="#111b42"/><stop offset="1" stop-color="#070e27"/></linearGradient>
+  <filter id="softGlow"><feGaussianBlur stdDeviation="18"/></filter>
+  <pattern id="windows" width="26" height="31" patternUnits="userSpaceOnUse"><rect x="5" y="7" width="7" height="12" rx="1" fill="#69cfff" opacity=".62"/><rect x="17" y="7" width="5" height="12" rx="1" fill="#b28cff" opacity=".45"/></pattern>
+ </defs>
+ <rect width="1920" height="1080" fill="url(#nightSky)"/>
+ <circle cx="1510" cy="205" r="230" fill="url(#moonGlow)"/>
+ <circle cx="1510" cy="205" r="48" fill="#dce8ff" opacity=".86"/>
+ <g fill="#fff"><circle cx="120" cy="115" r="2"/><circle cx="240" cy="220" r="1.6"/><circle cx="370" cy="95" r="2"/><circle cx="520" cy="180" r="1.5"/><circle cx="690" cy="80" r="2"/><circle cx="820" cy="210" r="1.4"/><circle cx="980" cy="105" r="2"/><circle cx="1110" cy="170" r="1.5"/><circle cx="1280" cy="78" r="2"/><circle cx="1690" cy="100" r="1.8"/><circle cx="1800" cy="250" r="1.5"/><circle cx="90" cy="360" r="1.4"/><circle cx="420" cy="310" r="1.5"/><circle cx="740" cy="330" r="1.5"/><circle cx="1050" cy="280" r="1.4"/><circle cx="1770" cy="390" r="1.7"/></g>
+ <g fill="#8a9cff" opacity=".75"><circle cx="300" cy="150" r="3"/><circle cx="900" cy="160" r="2.5"/><circle cx="1340" cy="130" r="3"/><circle cx="1630" cy="310" r="2.5"/></g>
+ <path d="M0 650 Q240 590 460 635 T900 620 T1360 630 T1920 600 V1080 H0Z" fill="#121735" opacity=".55"/>
+ <!-- distant skyline -->
+ <g fill="#101a3a" stroke="#35477c" stroke-opacity=".42" stroke-width="2">
+  <path d="M0 700V530h80v-55h28v225z M95 700V580h75v-90h35v210z M205 700V540h85v-60h24v220z M330 700V570h95v-115h30v245z M470 700V520h72v-70h28v250z M600 700V575h90v-130h25v255z M745 700V535h88v-65h28v230z M900 700V560h70v-100h28v240z M1040 700V510h88v-70h25v260z M1180 700V565h90v-125h27v260z M1320 700V520h78v-65h30v245z M1460 700V570h95v-115h28v245z M1610 700V530h80v-80h28v250z M1750 700V565h95v-100h28v235z"/>
+ </g>
+ <!-- foreground towers -->
+ <g fill="url(#glassTower)" stroke="#5367a7" stroke-opacity=".55" stroke-width="2">
+  <path d="M40 800V590l38-48 38 48v210z M145 800V500l42-90 42 90v300z M280 800V570h105v230z M430 800V465l54-105 54 105v335z M610 800V545h115v255z M780 800V410l62-150 62 150v390z M1010 800V540h105v260z M1170 800V470l55-120 55 120v330z M1370 800V550h120v250z M1550 800V430l62-130 62 130v370z M1760 800V555h115v245z"/>
+ </g>
+ <g fill="url(#windows)" opacity=".82">
+  <path d="M40 590h76v210H40z M145 500h84v300h-84z M280 570h105v230H280z M430 465h108v335H430z M610 545h115v255H610z M780 410h124v390H780z M1010 540h105v260h-105z M1170 470h110v330h-110z M1370 550h120v250h-120z M1550 430h124v370h-124z M1760 555h115v245h-115z"/>
+ </g>
+ <g stroke="#70cfff" stroke-width="3" opacity=".6"><path d="M842 260v150 M1612 300v130 M484 360v105 M155 330v160"/><path d="M833 265h18 M1603 305h18 M475 365h18 M146 335h18"/></g>
+ <rect y="790" width="1920" height="290" fill="url(#water)"/>
+ <!-- city lights reflected on the water -->
+ <g opacity=".45" filter="url(#softGlow)"><path d="M90 825h300v12H90z M430 840h180v10H430z M760 820h240v15H760z M1150 842h250v12H1150z M1510 824h320v14H1510z" fill="#477bff"/><path d="M300 875h220v8H300z M850 890h280v9H850z M1320 870h360v10H1320z" fill="#a45cff"/></g>
+ <g stroke-linecap="round" opacity=".5"><path d="M70 870h240 M380 920h190 M700 860h320 M1120 930h220 M1450 880h350" stroke="#5aaeff" stroke-width="3"/><path d="M200 970h180 M520 995h260 M920 970h170 M1260 1000h300" stroke="#a77aff" stroke-width="2"/></g>
+ <path d="M0 805 Q250 780 500 812 T1000 805 T1500 810 T1920 790" fill="none" stroke="#5b8dff" stroke-opacity=".38" stroke-width="3"/>
+</svg>
+</div>
 <section class="ms-hero ms-night-hero">
   <div class="ms-hero-copy">
     <div class="ms-hero-kicker">✦ YOUR INTELLIGENT WORKSPACE</div>
     <h1>Welcome back to<br><span style="color:#8ddfff">MindSort AI</span></h1>
     <p>Your inbox is organized and ready. Focus on what matters while MindSort keeps your messages, tasks and deadlines in order.</p>
   </div>
-  <div class="ms-orb-wrap" aria-hidden="true">
-    <div class="ms-orb"></div>
-    <div class="ms-ring"></div>
-    <div class="ms-ring ring-two"></div>
-    <div class="ms-bot">
-      <div class="ms-bot-antenna"></div>
-      <div class="ms-bot-head"><span class="ms-bot-eye"></span><span class="ms-bot-eye"></span></div>
-      <div class="ms-bot-ear left"></div><div class="ms-bot-ear right"></div>
-      <div class="ms-bot-body"><span>✧</span></div>
-      <div class="ms-bot-arm left"></div><div class="ms-bot-arm right"></div>
-      <div class="ms-bot-platform"></div>
-    </div>
-  </div>
   <div class="ms-float-card card-a"><span class="ms-card-dot"></span>Inbox organized<br><small>Study · Work · Home</small></div>
   <div class="ms-float-card card-b"><span class="ms-card-dot"></span>Tasks in focus<br><small>Deadlines tracked</small></div>
   <div class="ms-float-card card-c"><span class="ms-card-dot"></span>MindSort AI<br><small>Smart message flow</small></div>
-  <div class="ms-night-horizon" aria-hidden="true"></div>
 </section>
 """)
 
