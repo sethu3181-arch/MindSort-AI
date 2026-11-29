@@ -12,10 +12,11 @@ import hmac
 import os
 import re
 import secrets
-import sqlite3
 import time
 from datetime import datetime
 from html import escape
+
+import psycopg
 
 _connect = None
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,30}$")
@@ -29,16 +30,18 @@ def init(connect_db):
     global _connect
     _connect = connect_db
     conn = _connect()
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL UNIQUE,
-            password_hash TEXT NOT NULL,
-            created_at TEXT
-        )
-    """)
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id BIGSERIAL PRIMARY KEY,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                created_at TEXT
+            )
+        """)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 # ------------------------------------------------------------
@@ -84,16 +87,19 @@ def create_user(username, password, confirm, invite):
 
     conn = _connect()
     try:
-        cur = conn.execute(
-            "INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)",
-            (username, hash_password(password), datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
-        user_id = cur.lastrowid
+        row = conn.execute(
+            "INSERT INTO users (username, password_hash, created_at) "
+            "VALUES (%s, %s, %s) RETURNING id",
+            (username, hash_password(password),
+             datetime.now().strftime("%Y-%m-%d %H:%M:%S"))).fetchone()
+        user_id = row["id"]
         owner = os.environ.get("MINDSORT_OWNER_USERNAME", "").strip().lower()
         if owner and owner == username:
-            conn.execute("UPDATE messages SET user_id = ? WHERE user_id IS NULL", (user_id,))
+            conn.execute("UPDATE messages SET user_id = %s WHERE user_id IS NULL", (user_id,))
         conn.commit()
         return user_id, None
-    except sqlite3.IntegrityError:
+    except psycopg.errors.UniqueViolation:
+        conn.rollback()
         return None, "That username is already taken."
     finally:
         conn.close()
@@ -109,13 +115,15 @@ def verify_login(username, password):
         return None, "Too many failed attempts. Please wait a few minutes and try again."
 
     conn = _connect()
-    row = conn.execute("SELECT id, password_hash FROM users WHERE username = ?",
-                       (username,)).fetchone()
-    conn.close()
-    ok = check_password(password or "", row[1] if row else _DUMMY_HASH)
+    try:
+        row = conn.execute("SELECT id, password_hash FROM users WHERE username = %s",
+                           (username,)).fetchone()
+    finally:
+        conn.close()
+    ok = check_password(password or "", row["password_hash"] if row else _DUMMY_HASH)
     if row and ok:
         _failed.pop(username, None)
-        return row[0], None
+        return row["id"], None
     _failed.setdefault(username, []).append(now)
     return None, "Wrong username or password."
 
@@ -131,10 +139,12 @@ def session_user_id(request):
     if not user_id or not name:
         return None
     conn = _connect()
-    row = conn.execute("SELECT id FROM users WHERE id = ? AND username = ?",
-                       (user_id, name)).fetchone()
-    conn.close()
-    return row[0] if row else None
+    try:
+        row = conn.execute("SELECT id FROM users WHERE id = %s AND username = %s",
+                           (user_id, name)).fetchone()
+    finally:
+        conn.close()
+    return row["id"] if row else None
 
 
 def require_user(request):
