@@ -2466,6 +2466,37 @@ gradio-app, .gradio-container {
   .gradio-container .tabs > .tab-nav button[role="tab"] { flex: 0 0 auto !important; width: 100% !important; }
 }
 
+
+/* TEMPLATE 3: PREMIUM DARK COSMIC PURPLE — appearance-only override */
+:root { --ms-bg:#070817 !important; --ms-panel:#10142b !important; --ms-accent:#9b63ff !important; --ms-accent-2:#55c8ff !important; --ms-text:#f4f5ff !important; --ms-muted:#aab2d2 !important; --ms-border:rgba(139,123,255,.22) !important; }
+html, body, gradio-app { background:#060713 !important; }
+body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),transparent 35%),radial-gradient(ellipse at 12% 82%,rgba(35,74,180,.16),transparent 35%),linear-gradient(135deg,#050610,#0b0b22 52%,#080713) !important; }
+.gradio-container { max-width:1600px !important; padding:18px 22px 30px !important; }
+.gradio-container .tabs { grid-template-columns:224px minmax(0,1fr) !important; gap:20px !important; }
+.gradio-container .tabs > .tab-nav { border:1px solid rgba(138,126,255,.19) !important; border-radius:23px !important; background:linear-gradient(180deg,rgba(10,13,34,.96),rgba(6,8,22,.97)) !important; box-shadow:0 22px 60px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.04) !important; backdrop-filter:blur(22px) !important; padding:17px 12px !important; }
+.gradio-container .tabs > .tab-nav::before { content:"MINDSORT AI  •  WORKSPACE" !important; color:#8c91b8 !important; letter-spacing:.15em !important; font-size:9px !important; padding:7px 12px 14px !important; }
+.gradio-container .tabs > .tab-nav button[role="tab"] { min-height:43px !important; border-radius:13px !important; color:#b6bddb !important; font-weight:650 !important; background:transparent !important; border:1px solid transparent !important; }
+.gradio-container .tabs > .tab-nav button[role="tab"][aria-selected="true"] { background:linear-gradient(100deg,rgba(117,70,225,.42),rgba(63,67,168,.18)) !important; border-color:rgba(153,121,255,.36) !important; color:#fff !important; box-shadow:inset 3px 0 #9b6bff,0 0 22px rgba(115,74,220,.12) !important; }
+.gradio-container .tabs > .tabitem { padding:6px 2px !important; border:none !important; background:transparent !important; }
+.ms-dashboard { padding:12px 4px 24px !important; color:#f3f3ff !important; }
+.ms-dash-heading h2 { font-size:clamp(28px,3vw,38px) !important; }
+.ms-dash-heading p { color:#aeb6d5 !important; }
+.ms-dash-hero { border-radius:23px !important; border:1px solid rgba(130,126,255,.24) !important; background:radial-gradient(ellipse at 76% 65%,rgba(100,66,229,.25),transparent 40%),linear-gradient(110deg,rgba(11,14,36,.97),rgba(16,14,45,.91) 62%,rgba(10,12,32,.96)) !important; box-shadow:0 18px 55px rgba(0,0,0,.30),inset 0 1px rgba(255,255,255,.04) !important; }
+.ms-dash-hero-copy h3 span { color:#a98bff !important; }
+.ms-dash-metric, .ms-dash-panel, .ms-dash-bottom { border:1px solid rgba(131,128,255,.17) !important; background:linear-gradient(145deg,rgba(17,21,46,.94),rgba(9,12,29,.96)) !important; box-shadow:0 14px 35px rgba(0,0,0,.24),inset 0 1px rgba(255,255,255,.035) !important; backdrop-filter:blur(16px) !important; }
+.ms-dash-metric { border-radius:17px !important; } .ms-dash-panel { border-radius:19px !important; } .ms-dash-bottom { border-radius:18px !important; }
+.ms-dash-metric strong,.ms-dash-hero-stat strong,.ms-dash-priority-total strong,.ms-dash-priority-row b { color:#f8f8ff !important; }
+.ms-dash-metric-top { color:#9fa8ce !important; } .ms-dash-panel-head h3 { color:#f7f7ff !important; }
+.ms-dash-icon { background:rgba(129,91,255,.17) !important; color:#c4adff !important; border:1px solid rgba(152,119,255,.15) !important; }
+.ms-dash-bar-label,.ms-dash-priority-row { color:#c0c7e3 !important; } .ms-dash-track,.ms-dash-progress-track { background:rgba(235,239,255,.08) !important; }
+.ms-dash-fill { background:linear-gradient(90deg,#7650df,#b27dff) !important; } .ms-dash-fill.study { background:linear-gradient(90deg,#3d83e8,#64c5ff) !important; } .ms-dash-fill.hackathon { background:linear-gradient(90deg,#834be4,#c18cff) !important; } .ms-dash-fill.events { background:linear-gradient(90deg,#b263d5,#ef9cde) !important; } .ms-dash-fill.work { background:linear-gradient(90deg,#319b8b,#69d9bf) !important; } .ms-dash-fill.home { background:linear-gradient(90deg,#cb873c,#ffc56f) !important; }
+.ms-dash-bottom h3 { color:#f6f6ff !important; } .ms-dash-bottom p,.ms-dash-footnote,.ms-dash-empty { color:#929cbe !important; }
+.gradio-container input,.gradio-container textarea,.gradio-container select,.gradio-container [role="listbox"],.gradio-container .input-container { background:rgba(9,12,29,.92) !important; border:1px solid rgba(120,126,255,.22) !important; color:#f3f4ff !important; border-radius:12px !important; }
+.gradio-container button:not([role="tab"]) { background:linear-gradient(135deg,#7952df,#5030a6) !important; border:1px solid rgba(159,124,255,.45) !important; border-radius:12px !important; box-shadow:0 6px 22px rgba(105,69,218,.18) !important; }
+.gradio-container button:not([role="tab"]):hover { filter:brightness(1.12) !important; }
+@media(max-width:900px) { .gradio-container .tabs { grid-template-columns:184px minmax(0,1fr) !important; gap:13px !important; } }
+@media(max-width:680px) { .gradio-container { padding:10px !important; } .gradio-container .tabs { display:flex !important; flex-direction:column !important; } .gradio-container .tabs > .tab-nav { position:relative !important; top:auto !important; width:100% !important; } .ms-dash-heading { flex-direction:column !important; align-items:flex-start !important; } }
+
 """
 for token, key in {
     "__BG__": "bg", "__PANEL__": "panel", "__ACCENT__": "accent",
