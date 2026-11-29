@@ -2437,7 +2437,24 @@ gradio-app, .gradio-container {
     .ms-float-card { display: none !important; }
 }
 
-/* Final navigation overrides: no three-dot/More overflow control. */
+/* Hard-hide Gradio's tab overflow / three-dot menu control. */
+.gradio-container .tabs .tab-nav button:has(svg),
+.gradio-container .tabs .tab-nav button[aria-label*="more" i],
+.gradio-container .tabs .tab-nav button[title*="more" i],
+.gradio-container .tabs .tab-nav [data-testid*="tab-nav-more" i],
+.gradio-container .tabs .tab-nav [data-testid*="overflow" i],
+.gradio-container .tabs .tab-nav [aria-haspopup="menu"],
+.gradio-container .tabs .tab-nav [role="button"]:not(button[role="tab"]) {
+    display: none !important;
+    visibility: hidden !important;
+    width: 0 !important;
+    min-width: 0 !important;
+    max-width: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+}
+
 .gradio-container .tabs > .tab-nav { flex-wrap: wrap !important; overflow: visible !important; }
 .gradio-container .tabs > .tab-nav > button:not([role="tab"]),
 .gradio-container .tabs > .tab-nav [aria-label*="More" i],
