@@ -18,8 +18,8 @@ import tempfile
 import time
 from datetime import datetime, timedelta
 from html import escape
+from groq import Groq
 
-import anthropic
 import gradio as gr
 import pandas as pd
 import uvicorn
@@ -42,7 +42,7 @@ from database import connect_db, read_df
 # ============================================================
 
 MAX_MESSAGE_LENGTH = 5000
-CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-5-5")
+GROQ_MODEL = "openai/gpt-oss-20b"
 GOOGLE_REDIRECT_URI = "https://mindsort-ai.onrender.com/oauth2callback"
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 GMAIL_SLOTS = ("Gmail account 1", "Gmail account 2")
@@ -198,123 +198,51 @@ def detect_deadline(message):
 
 
 # ============================================================
-# 5. CLAUDE SUMMARIZATION AND SAVE MESSAGE
+# 5. GROQ SUMMARIZATION AND SAVE MESSAGE
 # ============================================================
 
-def summarize_with_claude(message):
-    """Generate a complete, meaningful summary with Claude."""
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+def summarize_with_groq(message):
+    """Generate an intelligent summary using Groq AI."""
+
+    api_key = os.environ.get("GROQ_API_KEY")
 
     if not api_key:
         raise RuntimeError(
-            "Claude API key is missing. Add ANTHROPIC_API_KEY "
-            "in Render environment variables."
+            "Groq API key is missing. "
+            "Add GROQ_API_KEY in Render environment variables."
         )
 
-    client = anthropic.Anthropic(api_key=api_key)
+    client = Groq(api_key=api_key)
 
-    response = client.messages.create(
-        model=CLAUDE_MODEL,
-        max_tokens=800,
-        system=(
-            "You are the intelligent summarization engine of MindSort AI. "
-            "Read the entire user-provided message carefully. "
-            "Create a meaningful, concise summary in simple language. "
-            "Preserve important information, names, dates, deadlines, "
-            "requirements and decisions. Identify action items when present. "
-            "Do not invent facts or deadlines. Do not simply copy the original "
-            "sentences. Use clear Markdown headings and bullet points."
-        ),
+    response = client.chat.completions.create(
+        model=GROQ_MODEL,
         messages=[
             {
+                "role": "system",
+                "content": (
+                    "You are the optional summarization engine of MindSort AI. "
+                    "Read the entire message carefully. Create a concise, "
+                    "meaningful summary in simple language. Preserve names, "
+                    "dates, deadlines, requirements and decisions. "
+                    "Identify action items when present. Do not invent facts. "
+                    "Use clear Markdown headings and bullet points."
+                )
+            },
+            {
                 "role": "user",
-                "content": "Summarize the following message:\n\n" + message
+                "content": "Summarize this message:\n\n" + message
             }
-        ]
+        ],
+        max_completion_tokens=800,
+        reasoning_effort="low"
     )
 
-    summary = "\n".join(
-        block.text
-        for block in response.content
-        if block.type == "text"
-    ).strip()
+    summary = response.choices[0].message.content
 
-    if not summary:
-        raise RuntimeError("Claude returned an empty summary.")
+    if not summary or not summary.strip():
+        raise RuntimeError("Groq returned an empty summary.")
 
-    return summary
-
-
-def organize_message(message, request: gr.Request):
-    """Summarize the submitted text, classify it, and save it for the user."""
-    user_id = current_user_id(request)
-    if not user_id:
-        return LOGIN_AGAIN
-
-    if not message or not message.strip():
-        return "Please paste some text to summarize."
-
-    message = message.strip()
-
-    if len(message) > MAX_MESSAGE_LENGTH:
-        return f"Please keep the text under {MAX_MESSAGE_LENGTH} characters."
-
-    # Generate the full summary using Claude.
-    try:
-        summary = summarize_with_claude(message)
-    except Exception as error:
-        print("CLAUDE ERROR:", repr(error), flush=True)
-        return (
-            "Claude could not summarize this message. Check your API key "
-            "and model configuration in Render."
-        )
-
-    # Analyze the original message for MindSort details.
-    folder = folders.classify_folder("", message, user_id)
-    open_iso, close_iso = folders.detect_open_close(
-        message, datetime.now().date()
-    )
-    priority = detect_priority(message)
-    task = detect_task(message)
-    deadline = close_iso or detect_deadline(message)
-    category_name, confidence = classify_message(message)
-
-    # Save the original message so Tasks, Search and Dashboard keep working.
-    conn = connect_db()
-    try:
-        conn.execute("""
-            INSERT INTO messages
-            (user_id, message, category, is_task, deadline, priority, created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
-        """, (
-            user_id, message, category_name, task, deadline, priority,
-            datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        ))
-        conn.commit()
-    finally:
-        conn.close()
-
-    dates = ""
-    if open_iso:
-        dates += f"- **Opens:** {open_iso}\n"
-    if close_iso:
-        dates += f"- **Closes / deadline:** {close_iso}\n"
-
-    return f"""
-### Summary
-
-{summary}
-
-### MindSort Details
-
-- **Folder:** {folder}
-- **Priority:** {priority}
-- **Task:** {task}
-- **ML Category:** {category_name}
-- **ML Confidence:** {confidence}%
-{dates or "- **Deadline:** Not specified"}
-"""
-
+    return summary.strip()
 
 # ============================================================
 # 6. TASKS AND REMINDERS
