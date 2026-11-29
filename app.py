@@ -2347,12 +2347,6 @@ body::before, body::after { display:none !important; content:none !important; }
     visibility: visible !important;
     opacity: 1 !important;
 }
-.gradio-container .tabs > .tab-nav button[aria-label*="More"],
-.gradio-container .tabs > .tab-nav button[aria-label*="more"],
-.gradio-container .tabs > .tab-nav [data-testid*="overflow"],
-.gradio-container .tabs > .tab-nav [data-testid*="more"] {
-    display: none !important;
-}
 gradio-app, .gradio-container {
     position: relative !important;
     z-index: 1 !important;
@@ -2437,36 +2431,6 @@ gradio-app, .gradio-container {
     .ms-float-card { display: none !important; }
 }
 
-/* Hard-hide Gradio's tab overflow / three-dot menu control. */
-.gradio-container .tabs .tab-nav button:has(svg),
-.gradio-container .tabs .tab-nav button[aria-label*="more" i],
-.gradio-container .tabs .tab-nav button[title*="more" i],
-.gradio-container .tabs .tab-nav [data-testid*="tab-nav-more" i],
-.gradio-container .tabs .tab-nav [data-testid*="overflow" i],
-.gradio-container .tabs .tab-nav [aria-haspopup="menu"],
-.gradio-container .tabs .tab-nav [role="button"]:not(button[role="tab"]) {
-    display: none !important;
-    visibility: hidden !important;
-    width: 0 !important;
-    min-width: 0 !important;
-    max-width: 0 !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    border: 0 !important;
-}
-
-.gradio-container .tabs > .tab-nav { flex-wrap: wrap !important; overflow: visible !important; }
-.gradio-container .tabs > .tab-nav > button:not([role="tab"]),
-.gradio-container .tabs > .tab-nav [aria-label*="More" i],
-.gradio-container .tabs > .tab-nav [data-testid*="overflow" i],
-.gradio-container .tabs > .tab-nav [data-testid*="more" i] { display: none !important; }
-.gradio-container .tabs > .tab-nav button[role="tab"] { flex: 0 0 100% !important; }
-@media (max-width: 680px) {
-  .gradio-container .tabs > .tab-nav { flex-direction: column !important; align-items: stretch !important; overflow: visible !important; }
-  .gradio-container .tabs > .tab-nav button[role="tab"] { flex: 0 0 auto !important; width: 100% !important; }
-}
-
-
 /* TEMPLATE 3: PREMIUM DARK COSMIC PURPLE — appearance-only override */
 :root { --ms-bg:#070817 !important; --ms-panel:#10142b !important; --ms-accent:#9b63ff !important; --ms-accent-2:#55c8ff !important; --ms-text:#f4f5ff !important; --ms-muted:#aab2d2 !important; --ms-border:rgba(139,123,255,.22) !important; }
 html, body, gradio-app { background:#060713 !important; }
@@ -2497,6 +2461,52 @@ body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),
 @media(max-width:900px) { .gradio-container .tabs { grid-template-columns:184px minmax(0,1fr) !important; gap:13px !important; } }
 @media(max-width:680px) { .gradio-container { padding:10px !important; } .gradio-container .tabs { display:flex !important; flex-direction:column !important; } .gradio-container .tabs > .tab-nav { position:relative !important; top:auto !important; width:100% !important; } .ms-dash-heading { flex-direction:column !important; align-items:flex-start !important; } }
 
+
+/* SHOW ALL TABS IN THE SIDEBAR — no "..." overflow menu (appearance only) */
+.gradio-container .tabs .tab-wrapper,
+.gradio-container .tabs .tab-container,
+.gradio-container .tabs [role="tablist"] {
+    display: flex !important; flex-direction: column !important; align-items: stretch !important;
+    flex-wrap: nowrap !important; width: 100% !important; height: auto !important;
+    max-height: none !important; overflow: visible !important; gap: 7px !important;
+    background: transparent !important; border: none !important; box-shadow: none !important;
+}
+.gradio-container .tabs .tab-wrapper::after,
+.gradio-container .tabs .tab-container::after { display: none !important; }
+.gradio-container .tabs .overflow-menu,
+.gradio-container .tabs .overflow-dropdown {
+    display: flex !important; flex-direction: column !important; position: static !important;
+    visibility: visible !important; opacity: 1 !important; width: 100% !important;
+    height: auto !important; max-height: none !important; overflow: visible !important;
+    background: transparent !important; border: none !important; box-shadow: none !important;
+    padding: 0 !important; margin: 0 !important; gap: 7px !important; transform: none !important;
+}
+/* hide only the little "..." toggle button itself */
+.gradio-container .tabs .overflow-menu > button:first-child,
+.gradio-container .tabs .overflow-menu > button[aria-haspopup],
+.gradio-container .tabs .overflow-menu > button[aria-label*="more" i] { display: none !important; }
+/* tabs inside the (now flat) overflow list look identical to the others */
+.gradio-container .tabs .overflow-dropdown button,
+.gradio-container .tabs .tab-nav button[role="tab"],
+.gradio-container .tabs [role="tablist"] button[role="tab"] {
+    display: flex !important; visibility: visible !important; opacity: 1 !important;
+    width: 100% !important; min-height: 43px !important; align-items: center !important;
+    justify-content: flex-start !important; text-align: left !important;
+    padding: 10px 14px !important; border-radius: 13px !important; color: #b6bddb !important;
+    font-weight: 650 !important; background: transparent !important;
+    border: 1px solid transparent !important; box-shadow: none !important;
+}
+.gradio-container .tabs .overflow-dropdown button:hover,
+.gradio-container .tabs [role="tablist"] button[role="tab"]:hover {
+    background: rgba(129,91,255,.14) !important; color: #fff !important;
+}
+.gradio-container .tabs .overflow-dropdown button.selected,
+.gradio-container .tabs .overflow-dropdown button[aria-selected="true"],
+.gradio-container .tabs [role="tablist"] button[role="tab"][aria-selected="true"] {
+    background: linear-gradient(100deg,rgba(117,70,225,.42),rgba(63,67,168,.18)) !important;
+    border-color: rgba(153,121,255,.36) !important; color: #fff !important;
+    box-shadow: inset 3px 0 #9b6bff, 0 0 22px rgba(115,74,220,.12) !important;
+}
 """
 for token, key in {
     "__BG__": "bg", "__PANEL__": "panel", "__ACCENT__": "accent",
