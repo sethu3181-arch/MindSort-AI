@@ -364,6 +364,162 @@ def summarize_with_groq(message):
     return summary.strip()
 
 
+# ============================================================
+# 6A. GROQ-POWERED EMAIL FOLDER CLASSIFICATION
+# ============================================================
+
+# Keep the existing rule-based/personalized classifier as a safe fallback.
+# The wrapper below is installed into mindsort_folders so Gmail imports,
+# manual organization and the Training Center's reclassification all use
+# the same Groq + per-user learning decision.
+_original_folder_classifier = folders.classify_folder
+
+
+def _user_correction_match(subject, body, user_id):
+    """Return a strongly matching folder from THIS user's corrections only."""
+    if not user_id:
+        return None
+
+    try:
+        conn = connect_db()
+        try:
+            examples = conn.execute(
+                """
+                SELECT example_text, target_folder
+                FROM training_examples
+                WHERE user_id = %s AND source = 'correction'
+                ORDER BY id DESC
+                LIMIT 300
+                """,
+                (user_id,),
+            ).fetchall()
+        finally:
+            conn.close()
+    except Exception as error:
+        print("MINDSORT PERSONAL LEARNING LOOKUP ERROR:", repr(error), flush=True)
+        return None
+
+    current_text = f"{subject or ''} {body or ''}".lower()
+    stop_words = {
+        "the", "and", "for", "you", "your", "are", "with", "this",
+        "that", "from", "have", "has", "will", "our", "about",
+        "please", "dear", "hello", "regards", "there", "they",
+    }
+    current_words = {
+        w for w in re.findall(r"[a-z0-9]{3,}", current_text)
+        if w not in stop_words
+    }
+    if not current_words:
+        return None
+
+    best_folder = None
+    best_score = 0.0
+    allowed = set(folders.FOLDER_RULES) | {"Uncategorized"}
+
+    for example in examples:
+        target = example["target_folder"]
+        if target not in allowed:
+            continue
+        example_words = {
+            w for w in re.findall(
+                r"[a-z0-9]{3,}", (example["example_text"] or "").lower()
+            ) if w not in stop_words
+        }
+        if not example_words:
+            continue
+        overlap = current_words.intersection(example_words)
+        if len(overlap) < 2:
+            continue
+        similarity = len(overlap) / max(1, len(example_words) ** 0.5)
+        # Require a meaningful match so one shared generic word cannot
+        # override Groq's semantic decision.
+        if similarity >= 0.65 and similarity > best_score:
+            best_score = similarity
+            best_folder = target
+
+    return best_folder
+
+
+def classify_email_folder_with_groq(
+    subject, body, user_id=None, examples=None, sender=""
+):
+    """Use Groq for semantic folder selection, then honor strong private corrections."""
+    subject = (subject or "").strip()
+    body = (body or "").strip()[:3000]
+    sender = (sender or "").strip()
+
+    # Personal corrections have priority over the general-purpose AI model.
+    learned_folder = _user_correction_match(subject, body, user_id)
+    if learned_folder:
+        return learned_folder
+
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key:
+        return _original_folder_classifier(
+            subject, body, user_id=user_id, examples=examples, sender=sender
+        )
+
+    allowed_folders = list(folders.FOLDER_RULES.keys()) + ["Uncategorized"]
+    allowed_text = ", ".join(allowed_folders)
+    client = Groq(api_key=api_key)
+
+    prompt = f"""Classify this email into exactly ONE MindSort folder.
+Choose based on the email's actual purpose, not isolated keywords or URLs.
+The SUBJECT is especially important. Treat a Google Classroom link as a
+source/link, not as the category. For example, a subject such as 'Study
+Materials - Unit 3' is Study even if the body only says to open Google
+Classroom. A hackathon announcement is Hackathon, a job or internship
+opportunity is Jobs & Career, an academic assignment or class resource is
+Study, and a general webinar/conference invitation is Events.
+
+Return ONLY valid JSON in this shape: {{"folder":"one exact folder name"}}
+Allowed folders: {allowed_text}
+
+Sender: {sender[:300]}
+Subject: {subject[:500]}
+Email body: {body[:2600]}
+"""
+
+    try:
+        response = client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You are MindSort AI's email folder classification engine. "
+                        "Understand intent and context. Never summarize the email. "
+                        "Never invent a folder. Return JSON only."
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0,
+            max_completion_tokens=160,
+            response_format={"type": "json_object"},
+            reasoning_effort="low",
+        )
+        raw = response.choices[0].message.content or "{}"
+        parsed = json.loads(raw)
+        prediction = str(parsed.get("folder", "")).strip()
+        if prediction in allowed_folders:
+            return prediction
+        raise ValueError("Groq returned a folder outside the allowed list.")
+
+    except Exception as error:
+        print("GROQ FOLDER CLASSIFICATION ERROR:", repr(error), flush=True)
+        # Keep MindSort working if Groq times out, rate-limits, or returns
+        # an invalid response.
+        return _original_folder_classifier(
+            subject, body, user_id=user_id, examples=examples, sender=sender
+        )
+
+
+# Patch the folder module's classifier once at startup. Its existing save,
+# display and reclassification functions will now use Groq + private learning.
+folders.classify_folder = classify_email_folder_with_groq
+
+
 def organize_message(message, request: gr.Request):
     """
     Analyze and save a manually submitted message, then summarize it.
@@ -1381,7 +1537,7 @@ def run_tests():
 
         tests.append((
             "Folder classification",
-            folders.classify_folder(
+            _original_folder_classifier(
                 "National Hackathon",
                 "Register for the hackathon",
             ) == "Hackathon",
@@ -1456,11 +1612,11 @@ def deployment_information():
 - Messages, folders and training examples are private to each user.
 - Gmail uses official Google OAuth with read-only permission.
 - Gmail import categorizes messages. It does not summarize them.
-- Groq is used only when a user clicks the Summarize button.
+- Groq classifies email folders during organization; summaries are generated only when a user clicks Summarize.
 - Gmail connections are kept in server memory. Reconnect Gmail after a Render restart or redeploy.
 - Set `MINDSORT_SECRET_KEY` so login sessions survive restarts.
 - Set `MINDSORT_INVITE_CODE` if you want to restrict account creation.
-- Set `GROQ_API_KEY` to enable optional summarization.
+- Set `GROQ_API_KEY` to enable semantic folder classification and optional summarization.
 - While Google's consent screen is in Testing mode, add each person's Gmail address as a test user in Google Cloud.
 
 Gmail import processes up to 100 recent inbox messages per run. It does not send, delete, archive, or modify Gmail messages. Attachments are not downloaded. Personal task reminders are shown inside MindSort when the app is opened or refreshed; no reminder is sent while the app is closed. WhatsApp is not connected.
