@@ -1036,10 +1036,11 @@ def advanced_search(keyword, category_name, priority_name, request: gr.Request):
 # ============================================================
 
 def dashboard(request: gr.Request):
+    # Render the Premium Dark dashboard without changing any app data flow.
     user_id = current_user_id(request)
 
     if not user_id:
-        return LOGIN_AGAIN
+        return f"<div class='ms-dash-empty'>{escape(LOGIN_AGAIN)}</div>"
 
     generate_task_notifications(user_id)
     df = read_df(
@@ -1062,33 +1063,94 @@ def dashboard(request: gr.Request):
     personal_pending = personal_total - personal_completed
     unread = int((notification_df["is_read"] == False).sum()) if not notification_df.empty else 0  # noqa: E712
 
-    if df.empty:
-        category_text = "No categorized messages yet."
-        priority_text = "No priority data yet."
-    else:
-        category_text = df["category"].fillna("Uncategorized").value_counts().to_string()
-        priority_text = df["priority"].fillna("Normal").value_counts().to_string()
+    category_counts = (
+        df["category"].fillna("Uncategorized").value_counts().to_dict()
+        if not df.empty else {}
+    )
+    priority_counts = (
+        df["priority"].fillna("Normal").value_counts().to_dict()
+        if not df.empty else {}
+    )
 
-    return f"""# MindSort AI Dashboard
+    category_colors = {
+        "Study": "study", "Hackathon": "hackathon", "Events": "events",
+        "Work": "work", "Home": "home", "Uncategorized": "uncategorized",
+    }
+    max_category = max(category_counts.values(), default=1)
+    category_rows = "".join(
+        "<div class='ms-dash-bar-row'>"
+        f"<div class='ms-dash-bar-label'><span>{escape(str(name))}</span><b>{int(count)}</b></div>"
+        f"<div class='ms-dash-track'><span class='ms-dash-fill {category_colors.get(str(name), 'other')} ' style='width:{(int(count) / max_category) * 100:.1f}%'></span></div>"
+        "</div>"
+        for name, count in sorted(category_counts.items(), key=lambda item: (-item[1], str(item[0])))
+    ) or "<div class='ms-dash-empty'>Your category insights will appear here after messages are organized.</div>"
 
-| Metric | Count |
-|---|---:|
-| Organized messages | {total} |
-| Email-detected tasks | {len(email_tasks)} |
-| Personal tasks | {personal_total} |
-| Personal tasks completed | {personal_completed} |
-| Personal tasks still open | {personal_pending} |
-| Unread in-app notifications | {unread} |
+    priority_order = [("High", "high"), ("Medium", "medium"), ("Low", "low"), ("Normal", "normal")]
+    priority_rows = "".join(
+        "<div class='ms-dash-priority-row'>"
+        f"<span class='ms-priority-dot {css_class}'></span>"
+        f"<span>{label}</span><b>{int(priority_counts.get(label, 0))}</b></div>"
+        for label, css_class in priority_order
+    )
+    if not priority_counts:
+        priority_rows = "<div class='ms-dash-empty'>No priority data yet.</div>"
 
-## Category distribution
+    completion_pct = round((personal_completed / personal_total) * 100) if personal_total else 0
+    task_status = "Tasks are all clear" if personal_pending == 0 and personal_total else (
+        f"{personal_pending} task{'s' if personal_pending != 1 else ''} need your attention"
+        if personal_pending else "Add a personal task to start tracking progress"
+    )
 
-{category_text}
+    return f'''<section class="ms-dashboard">
+      <div class="ms-dash-heading">
+        <div>
+          <div class="ms-dash-eyebrow">YOUR PERSONAL COMMAND CENTER</div>
+          <h2>Dashboard <span class="ms-dash-live"><i></i> LIVE OVERVIEW</span></h2>
+          <p>A clear view of your messages, priorities and next steps.</p>
+        </div>
+        <div class="ms-dash-date">MIND SORT <span>AI WORKSPACE</span></div>
+      </div>
 
-## Priority distribution
+      <div class="ms-dash-hero">
+        <div class="ms-dash-hero-copy">
+          <div class="ms-dash-eyebrow">INTELLIGENCE AT A GLANCE</div>
+          <h3>Your day, <span>in focus.</span></h3>
+          <p>MindSort keeps the important things visible, so you can spend less time sorting and more time doing.</p>
+          <div class="ms-dash-hero-foot"><span class="ms-dash-pulse"></span> Your workspace is up to date</div>
+        </div>
+        <div class="ms-dash-hero-visual" aria-hidden="true">
+          <div class="ms-dash-orbit orbit-one"></div><div class="ms-dash-orbit orbit-two"></div>
+          <div class="ms-dash-core"><span>MS</span></div>
+          <div class="ms-dash-orbit-dot"></div>
+        </div>
+        <div class="ms-dash-hero-stat"><span>MESSAGES ORGANIZED</span><strong>{total:,}</strong><small>Across your workspace</small></div>
+      </div>
 
-{priority_text}
-"""
+      <div class="ms-dash-metrics">
+        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>EMAIL TASKS</span><span class="ms-dash-icon">↗</span></div><strong>{len(email_tasks):,}</strong><small>Detected from your messages</small></article>
+        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>PERSONAL TASKS</span><span class="ms-dash-icon">◈</span></div><strong>{personal_total:,}</strong><small>{escape(task_status)}</small></article>
+        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>COMPLETED</span><span class="ms-dash-icon">✓</span></div><strong>{personal_completed:,}</strong><small>{completion_pct}% of personal tasks</small></article>
+        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>UNREAD ALERTS</span><span class="ms-dash-icon">⌁</span></div><strong>{unread:,}</strong><small>In-app notifications</small></article>
+      </div>
 
+      <div class="ms-dash-panels">
+        <article class="ms-dash-panel ms-dash-categories">
+          <div class="ms-dash-panel-head"><div><span class="ms-dash-eyebrow">INBOX BREAKDOWN</span><h3>Where your messages go</h3></div><span class="ms-dash-panel-mark">01</span></div>
+          {category_rows}
+        </article>
+        <article class="ms-dash-panel ms-dash-priorities">
+          <div class="ms-dash-panel-head"><div><span class="ms-dash-eyebrow">ATTENTION MAP</span><h3>Priority overview</h3></div><span class="ms-dash-panel-mark">02</span></div>
+          <div class="ms-dash-priority-total"><strong>{sum(int(v) for v in priority_counts.values()):,}</strong><span>messages with priority levels</span></div>
+          {priority_rows}
+        </article>
+      </div>
+
+      <div class="ms-dash-bottom">
+        <div><span class="ms-dash-eyebrow">YOUR PROGRESS</span><h3>Small steps. Clear progress.</h3><p>{escape(task_status)}.</p></div>
+        <div class="ms-dash-progress"><div class="ms-dash-progress-track"><span style="width:{completion_pct}%"></span></div><strong>{completion_pct}%</strong></div>
+      </div>
+      <div class="ms-dash-footnote">Updated when you refresh the dashboard <span>•</span> Your data remains private to your account</div>
+    </section>'''
 
 # ============================================================
 # 10. GMAIL OAUTH AND READ-ONLY INBOX IMPORT
@@ -2035,6 +2097,71 @@ html, body, body > gradio-app, gradio-app, .gradio-container,
     .ms-orb-wrap { width: 220px; height: 220px; right: 2%; top: 70%; opacity: .78; }
     .ms-float-card { display: none; }
 }
+
+/* Template 3 — Premium Dark dashboard */
+.ms-dashboard { color:#f4f0ff; padding:8px 2px 18px; font-family:Inter,ui-sans-serif,system-ui,sans-serif; }
+.ms-dash-heading { display:flex; justify-content:space-between; align-items:flex-end; gap:18px; margin:8px 0 22px; }
+.ms-dash-eyebrow { color:#a98bff; font-size:10px; font-weight:800; letter-spacing:.19em; text-transform:uppercase; }
+.ms-dash-heading h2 { margin:7px 0 5px; color:#fff; font-size:clamp(25px,3vw,34px); font-weight:750; letter-spacing:-.045em; }
+.ms-dash-heading p { margin:0; color:#a99bbf; font-size:13px; }
+.ms-dash-live { display:inline-flex; vertical-align:middle; align-items:center; gap:7px; margin-left:9px; padding:6px 9px; border:1px solid rgba(116,231,190,.22); border-radius:30px; color:#8de5c3; font-size:9px; letter-spacing:.12em; font-weight:800; }
+.ms-dash-live i,.ms-dash-pulse { width:6px; height:6px; border-radius:50%; display:inline-block; background:#68e0b2; box-shadow:0 0 12px #68e0b2; }
+.ms-dash-date { color:#e9e1ff; font-size:11px; font-weight:800; letter-spacing:.16em; text-align:right; }
+.ms-dash-date span { display:block; color:#807294; font-size:9px; margin-top:5px; }
+.ms-dash-hero { position:relative; isolation:isolate; overflow:hidden; min-height:205px; display:flex; align-items:center; padding:28px 32px; margin-bottom:16px; border-radius:22px; border:1px solid rgba(171,137,255,.22); background:radial-gradient(ellipse at 78% 50%,rgba(137,88,255,.25),transparent 40%),linear-gradient(112deg,#17102a 0%,#100d20 52%,#15102a 100%); box-shadow:0 18px 55px rgba(0,0,0,.2); }
+.ms-dash-hero:after { content:""; position:absolute; inset:0; z-index:-1; opacity:.16; background-image:radial-gradient(rgba(207,190,255,.6) .7px,transparent .7px); background-size:25px 25px; mask-image:linear-gradient(90deg,transparent,#000); }
+.ms-dash-hero-copy { max-width:48%; z-index:2; }
+.ms-dash-hero-copy h3 { margin:9px 0 8px; color:#fff; font-size:clamp(26px,3vw,38px); letter-spacing:-.05em; }
+.ms-dash-hero-copy h3 span { color:#b99aff; }
+.ms-dash-hero-copy p { max-width:430px; color:#b7aaca; font-size:12px; line-height:1.7; margin:0; }
+.ms-dash-hero-foot { margin-top:19px; color:#9d91b2; font-size:10px; display:flex; align-items:center; gap:8px; }
+.ms-dash-hero-visual { position:absolute; width:205px; height:205px; left:57%; top:50%; transform:translate(-50%,-50%); display:grid; place-items:center; opacity:.95; }
+.ms-dash-core { width:104px; height:104px; display:grid; place-items:center; border-radius:50%; background:radial-gradient(circle at 32% 27%,#e9dfff 0 2%,#a878ff 9%,#4b2689 39%,#160d2b 75%); box-shadow:inset -13px -15px 25px rgba(0,0,0,.55),0 0 38px rgba(157,105,255,.55); border:1px solid rgba(226,210,255,.35); }
+.ms-dash-core span { color:#fff; font-size:22px; font-weight:900; letter-spacing:-.08em; text-shadow:0 2px 12px #160b2b; }
+.ms-dash-orbit { position:absolute; width:190px; height:76px; border:1px solid rgba(193,164,255,.7); border-radius:50%; transform:rotate(-27deg); box-shadow:0 0 15px rgba(163,113,255,.12); }
+.ms-dash-orbit.orbit-two { width:158px; height:188px; transform:rotate(48deg); border-color:rgba(92,207,255,.42); }
+.ms-dash-orbit-dot { position:absolute; width:8px; height:8px; top:23px; right:25px; border-radius:50%; background:#a98bff; box-shadow:0 0 14px #a98bff; }
+.ms-dash-hero-stat { z-index:2; margin-left:auto; min-width:155px; padding:15px 17px; border:1px solid rgba(197,173,255,.18); border-radius:15px; background:rgba(10,8,21,.42); backdrop-filter:blur(12px); }
+.ms-dash-hero-stat span,.ms-dash-hero-stat small { display:block; color:#a99bbf; font-size:9px; letter-spacing:.13em; }
+.ms-dash-hero-stat strong { display:block; color:#fff; font-size:35px; letter-spacing:-.06em; margin:3px 0; }
+.ms-dash-hero-stat small { letter-spacing:0; font-size:10px; }
+.ms-dash-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:13px; margin:0 0 16px; }
+.ms-dash-metric { padding:17px 18px 16px; border-radius:16px; border:1px solid rgba(174,145,225,.16); background:linear-gradient(145deg,rgba(28,21,45,.92),rgba(15,12,27,.94)); box-shadow:0 12px 30px rgba(0,0,0,.12); }
+.ms-dash-metric-top { display:flex; justify-content:space-between; align-items:center; color:#a99bbf; font-size:9px; font-weight:800; letter-spacing:.13em; }
+.ms-dash-icon { display:grid; place-items:center; width:26px; height:26px; border-radius:9px; color:#c9b2ff; background:rgba(157,111,255,.14); font-size:14px; }
+.ms-dash-metric strong { display:block; color:#fff; font-size:30px; line-height:1.2; margin:11px 0 4px; letter-spacing:-.05em; }
+.ms-dash-metric small { display:block; color:#9587aa; font-size:10px; line-height:1.4; }
+.ms-dash-panels { display:grid; grid-template-columns:1.25fr .75fr; gap:14px; }
+.ms-dash-panel { min-width:0; padding:20px 21px; border-radius:17px; border:1px solid rgba(174,145,225,.16); background:linear-gradient(145deg,rgba(24,18,39,.94),rgba(14,11,25,.96)); }
+.ms-dash-panel-head { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:19px; }
+.ms-dash-panel-head h3 { color:#fff; font-size:16px; margin:5px 0 0; letter-spacing:-.025em; }
+.ms-dash-panel-mark { color:#66577c; font-size:11px; font-weight:800; }
+.ms-dash-bar-row { margin:13px 0; }
+.ms-dash-bar-label { display:flex; justify-content:space-between; color:#c9bfd8; font-size:11px; margin-bottom:7px; }
+.ms-dash-bar-label b { color:#fff; font-size:11px; }
+.ms-dash-track,.ms-dash-progress-track { height:7px; overflow:hidden; border-radius:20px; background:rgba(255,255,255,.07); }
+.ms-dash-fill { display:block; height:100%; min-width:2px; border-radius:20px; background:linear-gradient(90deg,#7650d6,#b38aff); box-shadow:0 0 12px rgba(160,117,255,.24); }
+.ms-dash-fill.study { background:linear-gradient(90deg,#4e8bdb,#76c8ff); }
+.ms-dash-fill.hackathon { background:linear-gradient(90deg,#8155db,#c29aff); }
+.ms-dash-fill.events { background:linear-gradient(90deg,#b46dd7,#f0a2dc); }
+.ms-dash-fill.work { background:linear-gradient(90deg,#398f83,#73d7bd); }
+.ms-dash-fill.home { background:linear-gradient(90deg,#c28c4f,#f1c17e); }
+.ms-dash-fill.uncategorized { background:linear-gradient(90deg,#74718b,#aaa5bd); }
+.ms-dash-priority-total { display:flex; align-items:baseline; gap:9px; padding:0 0 13px; margin-bottom:7px; border-bottom:1px solid rgba(255,255,255,.07); }
+.ms-dash-priority-total strong { color:#fff; font-size:27px; }
+.ms-dash-priority-total span { color:#9587aa; font-size:10px; }
+.ms-dash-priority-row { display:flex; align-items:center; gap:10px; padding:10px 0; color:#c9bfd8; font-size:11px; border-bottom:1px solid rgba(255,255,255,.045); }
+.ms-dash-priority-row b { margin-left:auto; color:#fff; }
+.ms-priority-dot { width:7px; height:7px; border-radius:50%; background:#a99bbf; box-shadow:0 0 10px currentColor; }
+.ms-priority-dot.high { background:#ff718a; color:#ff718a; }.ms-priority-dot.medium { background:#e8b65e; color:#e8b65e; }.ms-priority-dot.low { background:#65cfae; color:#65cfae; }.ms-priority-dot.normal { background:#9b8bb5; color:#9b8bb5; }
+.ms-dash-bottom { display:flex; justify-content:space-between; align-items:center; gap:20px; padding:18px 21px; margin-top:14px; border:1px solid rgba(174,145,225,.15); border-radius:16px; background:rgba(18,14,31,.85); }
+.ms-dash-bottom h3 { color:#fff; font-size:14px; margin:5px 0 3px; }.ms-dash-bottom p { color:#9d90b1; font-size:10px; margin:0; }
+.ms-dash-progress { display:flex; align-items:center; gap:12px; width:min(42%,300px); }.ms-dash-progress-track { flex:1; }.ms-dash-progress-track span { display:block; height:100%; border-radius:20px; background:linear-gradient(90deg,#7851d7,#67d8bd); }.ms-dash-progress strong { color:#d8c7ff; font-size:12px; }
+.ms-dash-empty { color:#8f83a2; padding:15px 0; font-size:11px; }
+.ms-dash-footnote { text-align:center; color:#70647f; font-size:9px; margin-top:15px; }.ms-dash-footnote span { color:#a98bff; padding:0 5px; }
+@media(max-width:850px) { .ms-dash-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }.ms-dash-panels { grid-template-columns:1fr; }.ms-dash-hero-visual { left:59%; opacity:.55; }.ms-dash-hero-copy { max-width:58%; } }
+@media(max-width:560px) { .ms-dash-heading { align-items:flex-start; }.ms-dash-date { display:none; }.ms-dash-hero { padding:23px 20px; min-height:245px; align-items:flex-start; }.ms-dash-hero-copy { max-width:100%; }.ms-dash-hero-copy p { max-width:95%; }.ms-dash-hero-visual { left:75%; top:75%; opacity:.28; }.ms-dash-hero-stat { position:absolute; right:17px; bottom:15px; min-width:115px; padding:9px 12px; }.ms-dash-hero-stat strong { font-size:24px; }.ms-dash-metrics { gap:9px; }.ms-dash-metric { padding:13px; }.ms-dash-metric strong { font-size:25px; }.ms-dash-bottom { align-items:flex-start; flex-direction:column; }.ms-dash-progress { width:100%; } }
+
 """
 for token, key in {
     "__BG__": "bg", "__PANEL__": "panel", "__ACCENT__": "accent",
@@ -2283,7 +2410,7 @@ with gr.Blocks(
         # ----------------------------------------------------
         with gr.Tab("📊 Dashboard"):
             dashboard_button = gr.Button("Refresh Dashboard")
-            dashboard_output = gr.Markdown()
+            dashboard_output = gr.HTML()
 
             dashboard_button.click(
                 dashboard,
