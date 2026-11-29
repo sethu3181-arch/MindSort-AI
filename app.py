@@ -1796,6 +1796,66 @@ body {
 .ms-open-mail { color: var(--ms-accent-2) !important; font-weight: 700; text-decoration: none; }
 .ms-open-mail:hover { color: #fff !important; text-decoration: underline; }
 .ms-muted, .ms-empty { color: var(--ms-muted); }
+
+/* Strong Gradio 6 theme-variable overrides. */
+:root, .gradio-container {
+    --body-background-fill: var(--ms-bg) !important;
+    --background-fill-primary: var(--ms-bg) !important;
+    --background-fill-secondary: var(--ms-panel) !important;
+    --block-background-fill: rgba(17, 12, 32, .88) !important;
+    --block-label-background-fill: rgba(24, 16, 43, .96) !important;
+    --input-background-fill: var(--ms-panel) !important;
+    --button-primary-background-fill: var(--ms-accent) !important;
+    --button-primary-background-fill-hover: #7c4de0 !important;
+    --button-primary-text-color: #ffffff !important;
+    --button-secondary-background-fill: #211638 !important;
+    --button-secondary-text-color: #f5f0ff !important;
+    --border-color-primary: var(--ms-border) !important;
+    --body-text-color: var(--ms-text) !important;
+    --block-title-text-color: var(--ms-text) !important;
+    --body-text-color-subdued: var(--ms-muted) !important;
+}
+html, body, body > gradio-app, gradio-app, .gradio-container,
+.gradio-container > .main, .gradio-container main,
+.gradio-container .main, .gradio-container .wrap {
+    background-color: var(--ms-bg) !important;
+    color: var(--ms-text) !important;
+}
+.gradio-container .block,
+.gradio-container [data-testid="block"],
+.gradio-container .form,
+.gradio-container .panel,
+.gradio-container .tabs,
+.gradio-container .tabitem,
+.gradio-container .accordion {
+    background-color: rgba(17, 12, 32, .82) !important;
+    color: var(--ms-text) !important;
+    border-color: var(--ms-border) !important;
+}
+.gradio-container button,
+.gradio-container button.primary,
+.gradio-container [type="button"] {
+    background-image: linear-gradient(135deg, var(--ms-accent), #5b35b6) !important;
+    background-color: var(--ms-accent) !important;
+    color: #ffffff !important;
+    border-color: var(--ms-accent) !important;
+}
+.gradio-container button[role="tab"] {
+    background: rgba(17, 12, 32, .94) !important;
+    color: #d4c6ef !important;
+}
+.gradio-container button[role="tab"][aria-selected="true"] {
+    background: rgba(80, 48, 130, .72) !important;
+    color: #ffffff !important;
+}
+.gradio-container input,
+.gradio-container textarea,
+.gradio-container select {
+    background-color: var(--ms-panel) !important;
+    color: var(--ms-text) !important;
+    border-color: var(--ms-border) !important;
+}
+.gradio-container footer { background: transparent !important; }
 @media (max-width: 700px) {
     .ms-orb-wrap { width: 220px; height: 220px; top: 43%; opacity: .35; }
     .ms-float-card { transform: scale(.82); opacity: .55; }
