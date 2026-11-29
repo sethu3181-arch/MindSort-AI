@@ -1935,6 +1935,102 @@ body {
     border-color: var(--ms-border) !important;
     color: var(--ms-text) !important;
 }
+/* ============================================================
+   MINDSORT PREMIUM DARK — APP-WIDE SIDE NAVIGATION
+   Keep every existing Gradio tab and callback intact; only
+   change the tab layout into a persistent vertical workspace rail.
+   ============================================================ */
+.gradio-container .tabs {
+    display: grid !important;
+    grid-template-columns: 238px minmax(0, 1fr) !important;
+    align-items: start !important;
+    gap: 22px !important;
+    width: 100% !important;
+}
+.gradio-container .tabs > .tab-nav {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    gap: 7px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    padding: 16px 12px !important;
+    position: sticky !important;
+    top: 16px !important;
+    border: 1px solid rgba(180,145,255,.20) !important;
+    border-radius: 21px !important;
+    background: linear-gradient(165deg, rgba(23,16,40,.97), rgba(10,8,19,.96)) !important;
+    box-shadow: 0 18px 50px rgba(0,0,0,.24), inset 0 1px rgba(255,255,255,.035) !important;
+    overflow: hidden !important;
+}
+.gradio-container .tabs > .tab-nav::before {
+    content: "WORKSPACE";
+    display: block;
+    padding: 3px 12px 12px !important;
+    color: #9582b8 !important;
+    font: 800 10px/1.4 system-ui, sans-serif !important;
+    letter-spacing: .19em !important;
+}
+.gradio-container .tabs > .tab-nav button[role="tab"] {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    width: 100% !important;
+    min-height: 46px !important;
+    margin: 0 !important;
+    padding: 11px 13px !important;
+    border: 1px solid transparent !important;
+    border-radius: 13px !important;
+    background: transparent !important;
+    color: #bdb0d2 !important;
+    text-align: left !important;
+    white-space: normal !important;
+    font-size: 13px !important;
+    font-weight: 650 !important;
+    transition: background .2s ease, border-color .2s ease, transform .2s ease, color .2s ease !important;
+    box-shadow: none !important;
+}
+.gradio-container .tabs > .tab-nav button[role="tab"]:hover {
+    background: rgba(148,103,231,.13) !important;
+    border-color: rgba(180,145,255,.16) !important;
+    color: #fff !important;
+    transform: translateX(3px) !important;
+}
+.gradio-container .tabs > .tab-nav button[role="tab"][aria-selected="true"] {
+    color: #fff !important;
+    border-color: rgba(174,133,255,.42) !important;
+    background: linear-gradient(105deg, rgba(130,82,214,.34), rgba(83,53,137,.17)) !important;
+    box-shadow: inset 3px 0 0 var(--ms-accent), 0 8px 24px rgba(92,54,158,.16) !important;
+}
+.gradio-container .tabs > .tabitem {
+    min-width: 0 !important;
+    width: 100% !important;
+    padding: 4px 2px !important;
+    border: 0 !important;
+    background: transparent !important;
+}
+@media (max-width: 900px) {
+    .gradio-container .tabs { grid-template-columns: 190px minmax(0,1fr) !important; gap: 14px !important; }
+    .gradio-container .tabs > .tab-nav { padding: 12px 9px !important; }
+    .gradio-container .tabs > .tab-nav button[role="tab"] { padding: 10px !important; font-size: 12px !important; }
+}
+@media (max-width: 680px) {
+    .gradio-container .tabs { display: flex !important; flex-direction: column !important; gap: 13px !important; }
+    .gradio-container .tabs > .tab-nav {
+        position: relative !important; top: auto !important; flex-direction: row !important;
+        align-items: center !important; overflow-x: auto !important; overflow-y: hidden !important;
+        width: 100% !important; padding: 9px !important; gap: 7px !important;
+        scrollbar-width: thin !important;
+    }
+    .gradio-container .tabs > .tab-nav::before { display: none !important; }
+    .gradio-container .tabs > .tab-nav button[role="tab"] {
+        flex: 0 0 auto !important; width: auto !important; min-height: 40px !important;
+        white-space: nowrap !important; padding: 9px 12px !important;
+    }
+    .gradio-container .tabs > .tab-nav button[role="tab"]:hover { transform: translateY(-1px) !important; }
+}
+
 /* Integrated hero: the globe is part of the dashboard header, not a detached page overlay. */
 .ms-hero {
     position: relative; isolation: isolate; overflow: hidden;
