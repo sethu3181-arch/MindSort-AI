@@ -2259,6 +2259,180 @@ html, body, body > gradio-app, gradio-app, .gradio-container,
 @media(max-width:850px) { .ms-dash-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }.ms-dash-panels { grid-template-columns:1fr; }.ms-dash-hero-visual { left:59%; opacity:.55; }.ms-dash-hero-copy { max-width:58%; } }
 @media(max-width:560px) { .ms-dash-heading { align-items:flex-start; }.ms-dash-date { display:none; }.ms-dash-hero { padding:23px 20px; min-height:245px; align-items:flex-start; }.ms-dash-hero-copy { max-width:100%; }.ms-dash-hero-copy p { max-width:95%; }.ms-dash-hero-visual { left:75%; top:75%; opacity:.28; }.ms-dash-hero-stat { position:absolute; right:17px; bottom:15px; min-width:115px; padding:9px 12px; }.ms-dash-hero-stat strong { font-size:24px; }.ms-dash-metrics { gap:9px; }.ms-dash-metric { padding:13px; }.ms-dash-metric strong { font-size:25px; }.ms-dash-bottom { align-items:flex-start; flex-direction:column; }.ms-dash-progress { width:100%; } }
 
+
+
+/* ============================================================
+   MINDSORT NIGHT CITY — APP-WIDE SCENIC THEME
+   The skyline is decorative and sits behind every existing tab.
+   ============================================================ */
+html, body {
+    min-height: 100% !important;
+    background: #050817 !important;
+}
+body {
+    position: relative !important;
+    isolation: isolate !important;
+    background:
+      radial-gradient(ellipse at 76% 18%, rgba(91,61,180,.30), transparent 34%),
+      radial-gradient(ellipse at 18% 38%, rgba(30,91,160,.20), transparent 38%),
+      linear-gradient(180deg, #050817 0%, #0a0b25 42%, #15102f 72%, #080b20 100%) !important;
+}
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    pointer-events: none;
+    background:
+      radial-gradient(1.5px 1.5px at 8% 12%, #fff 99%, transparent),
+      radial-gradient(1px 1px at 17% 27%, #b8d8ff 99%, transparent),
+      radial-gradient(1.5px 1.5px at 29% 9%, #fff 99%, transparent),
+      radial-gradient(1px 1px at 39% 19%, #bca7ff 99%, transparent),
+      radial-gradient(1.5px 1.5px at 54% 8%, #fff 99%, transparent),
+      radial-gradient(1px 1px at 66% 26%, #a8dfff 99%, transparent),
+      radial-gradient(1.5px 1.5px at 79% 11%, #fff 99%, transparent),
+      radial-gradient(1px 1px at 91% 29%, #d5b9ff 99%, transparent),
+      radial-gradient(1px 1px at 95% 8%, #fff 99%, transparent),
+      radial-gradient(circle at 83% 17%, rgba(135,113,255,.24), transparent 19%),
+      radial-gradient(circle at 83% 17%, rgba(211,220,255,.9) 0 2px, rgba(110,136,255,.22) 3px, transparent 70px);
+    opacity: .95;
+}
+body::after {
+    content: "";
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    height: 36vh;
+    min-height: 210px;
+    z-index: -1;
+    pointer-events: none;
+    opacity: .88;
+    background-image:
+      linear-gradient(to top, rgba(5,7,22,.98), rgba(8,10,30,.78)),
+      linear-gradient(#101632,#101632), linear-gradient(#0c1430,#0c1430),
+      linear-gradient(#121a3b,#121a3b), linear-gradient(#0d1531,#0d1531),
+      linear-gradient(#111a3b,#111a3b), linear-gradient(#0a122b,#0a122b),
+      linear-gradient(#151b3d,#151b3d), linear-gradient(#0c1532,#0c1532),
+      linear-gradient(#121936,#121936), linear-gradient(#0b132c,#0b132c),
+      repeating-linear-gradient(90deg, transparent 0 13px, rgba(76,139,255,.24) 14px 15px, transparent 16px 27px);
+    background-size:
+      100% 100%, 7% 78%, 8% 92%, 6% 64%, 9% 84%, 7% 100%,
+      8% 72%, 6% 88%, 10% 68%, 7% 94%, 8% 76%, 100% 100%;
+    background-position:
+      center bottom, 2% bottom, 12% bottom, 23% bottom, 33% bottom,
+      44% bottom, 55% bottom, 65% bottom, 74% bottom, 84% bottom,
+      94% bottom, center bottom;
+    background-repeat: no-repeat;
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 24%);
+}
+gradio-app, .gradio-container {
+    position: relative !important;
+    z-index: 1 !important;
+    background: transparent !important;
+}
+.gradio-container { backdrop-filter: none !important; }
+.gradio-container .tabs > .tab-nav {
+    border: 1px solid rgba(142,157,255,.25) !important;
+    background: linear-gradient(160deg, rgba(13,19,48,.78), rgba(12,10,35,.67)) !important;
+    backdrop-filter: blur(20px) saturate(145%) !important;
+    box-shadow: 0 20px 55px rgba(0,0,0,.32), inset 0 1px rgba(255,255,255,.07) !important;
+}
+.gradio-container .tabs > .tab-nav button[role="tab"] {
+    border-radius: 13px !important;
+    color: #c6d0f5 !important;
+}
+.gradio-container .tabs > .tab-nav button[role="tab"][aria-selected="true"] {
+    border: 1px solid rgba(91,193,255,.42) !important;
+    background: linear-gradient(105deg, rgba(63,104,220,.43), rgba(133,73,220,.28)) !important;
+    box-shadow: 0 0 22px rgba(68,147,255,.18), inset 0 0 18px rgba(103,128,255,.10) !important;
+}
+.gradio-container .tabitem > .block,
+.gradio-container .tabitem [data-testid="block"] {
+    background: rgba(10,14,37,.43) !important;
+    border-color: rgba(140,157,255,.17) !important;
+    backdrop-filter: blur(13px) !important;
+    border-radius: 16px !important;
+}
+.gradio-container input, .gradio-container textarea,
+.gradio-container select, .gradio-container [role="listbox"] {
+    background: rgba(7,12,31,.76) !important;
+    border-color: rgba(112,151,255,.27) !important;
+}
+.ms-hero {
+    min-height: 340px !important;
+    margin: 4px 0 22px !important;
+    padding: 36px 40px !important;
+    border: 1px solid rgba(133,157,255,.30) !important;
+    border-radius: 25px !important;
+    background:
+      radial-gradient(ellipse at 78% 70%, rgba(56,145,255,.20), transparent 36%),
+      linear-gradient(110deg, rgba(8,12,34,.86), rgba(19,18,57,.48) 55%, rgba(10,13,39,.30)) !important;
+    box-shadow: 0 24px 70px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.07) !important;
+}
+.ms-hero::before {
+    opacity: .24 !important;
+    background-size: 25px 25px !important;
+    mask-image: linear-gradient(90deg, transparent, #000 50%, #000) !important;
+}
+.ms-hero-kicker { color: #6be2ff !important; }
+.ms-hero h1 { text-shadow: 0 0 28px rgba(100,135,255,.38) !important; }
+.ms-hero p { color: #d0d8f6 !important; }
+.ms-orb-wrap { right: 9% !important; width: 290px !important; height: 290px !important; }
+.ms-orb {
+    background:
+      radial-gradient(circle at 33% 25%, rgba(255,255,255,.98) 0 1%, transparent 9%),
+      radial-gradient(circle at 35% 30%, #6ceaff, transparent 25%),
+      radial-gradient(circle at 68% 72%, #9561ff, transparent 45%),
+      radial-gradient(circle at 50% 50%, #1b3977 0%, #10163e 58%, #050817 100%) !important;
+    box-shadow: inset -18px -22px 45px rgba(0,0,0,.72), inset 10px 8px 30px rgba(255,255,255,.14), 0 0 55px rgba(72,160,255,.45), 0 0 100px rgba(137,81,255,.28) !important;
+}
+.ms-ring { border-color: rgba(81,211,255,.9) !important; box-shadow: 0 0 20px rgba(69,173,255,.35) !important; }
+.ms-ring.ring-two { border-color: rgba(173,116,255,.9) !important; }
+.ms-float-card {
+    border: 1px solid rgba(123,174,255,.34) !important;
+    background: linear-gradient(145deg, rgba(20,34,76,.76), rgba(14,13,48,.70)) !important;
+    color: #f1f5ff !important;
+    box-shadow: 0 14px 38px rgba(0,0,0,.28), 0 0 24px rgba(67,143,255,.12) !important;
+    backdrop-filter: blur(16px) saturate(145%) !important;
+}
+.ms-card-dot { background: #62e4ff !important; box-shadow: 0 0 12px #62e4ff !important; }
+
+.ms-bot {
+    position:absolute; left:50%; top:50%; width:154px; height:174px;
+    transform:translate(-50%,-43%); z-index:4; filter:drop-shadow(0 12px 18px rgba(0,0,0,.45));
+}
+.ms-bot-antenna { position:absolute; left:75px; top:0; width:3px; height:19px; background:#77dfff; box-shadow:0 0 9px #77dfff; }
+.ms-bot-antenna::after { content:""; position:absolute; width:9px; height:9px; border-radius:50%; left:-3px; top:-5px; background:#c5f7ff; box-shadow:0 0 14px #69dfff; }
+.ms-bot-head {
+    position:absolute; left:28px; top:14px; width:100px; height:72px; border-radius:30px 30px 26px 26px;
+    background:linear-gradient(145deg,#f5fbff 0%,#9bbde9 38%,#536fbd 100%);
+    border:2px solid rgba(211,244,255,.9); box-shadow:inset -8px -9px 16px rgba(23,38,104,.48),0 0 23px rgba(76,197,255,.38);
+}
+.ms-bot-head::before { content:""; position:absolute; inset:8px 8px 11px; border-radius:22px; background:linear-gradient(145deg,#07132e,#11194b); border:1px solid rgba(104,222,255,.55); }
+.ms-bot-eye { position:absolute; z-index:2; top:32px; width:13px; height:7px; border-radius:100% 100% 30% 30%; background:#69eaff; box-shadow:0 0 12px #69eaff; }
+.ms-bot-eye:first-child { left:31px; }.ms-bot-eye:nth-child(2) { right:31px; }
+.ms-bot-ear { position:absolute; top:39px; width:13px; height:28px; border-radius:8px; background:linear-gradient(90deg,#4d6fbd,#c4eaff); border:1px solid #83dfff; }
+.ms-bot-ear.left { left:18px; }.ms-bot-ear.right { right:18px; }
+.ms-bot-body {
+    position:absolute; left:42px; top:83px; width:72px; height:64px; border-radius:22px 22px 18px 18px;
+    display:grid; place-items:center; color:#8df1ff; font-size:28px;
+    background:linear-gradient(145deg,#e5f6ff,#7c9fdc 54%,#334e9b);
+    border:2px solid rgba(196,240,255,.85); box-shadow:inset -8px -8px 15px rgba(22,39,103,.45),0 0 18px rgba(72,180,255,.28);
+}
+.ms-bot-body span { text-shadow:0 0 12px #58dfff; }
+.ms-bot-arm { position:absolute; top:94px; width:18px; height:47px; border-radius:14px; background:linear-gradient(90deg,#526eb6,#d7f4ff); border:1px solid rgba(178,229,255,.8); }
+.ms-bot-arm.left { left:26px; transform:rotate(18deg); }.ms-bot-arm.right { right:26px; transform:rotate(-18deg); }
+.ms-bot-platform {
+    position:absolute; left:-24px; bottom:-12px; width:202px; height:27px; border:2px solid rgba(75,205,255,.85);
+    border-radius:50%; transform:rotateX(62deg); box-shadow:0 0 15px #43bfff, inset 0 0 12px rgba(82,196,255,.55);
+}
+
+@media (max-width: 700px) {
+    body::after { height: 25vh; min-height: 150px; }
+    .ms-hero { min-height: 390px !important; padding: 25px 22px !important; }
+    .ms-orb-wrap { right: 0 !important; top: 72% !important; opacity: .68 !important; }
+    .ms-float-card { display: none !important; }
+}
+
 """
 for token, key in {
     "__BG__": "bg", "__PANEL__": "panel", "__ACCENT__": "accent",
@@ -2278,20 +2452,29 @@ with gr.Blocks(
 ) as app:
 
     gr.HTML("""
-<section class="ms-hero">
+<section class="ms-hero ms-night-hero">
   <div class="ms-hero-copy">
-    <div class="ms-hero-kicker">INTELLIGENT MESSAGE MANAGEMENT</div>
-    <h1>MindSort AI</h1>
-    <p>Your inbox, intelligently organized. MindSort sorts messages into categories and detects tasks, priorities and deadlines. You decide what deserves a summary.</p>
+    <div class="ms-hero-kicker">✦ YOUR INTELLIGENT WORKSPACE</div>
+    <h1>Welcome back to<br><span style="color:#8ddfff">MindSort AI</span></h1>
+    <p>Your inbox is organized and ready. Focus on what matters while MindSort keeps your messages, tasks and deadlines in order.</p>
   </div>
   <div class="ms-orb-wrap" aria-hidden="true">
     <div class="ms-orb"></div>
     <div class="ms-ring"></div>
     <div class="ms-ring ring-two"></div>
+    <div class="ms-bot">
+      <div class="ms-bot-antenna"></div>
+      <div class="ms-bot-head"><span class="ms-bot-eye"></span><span class="ms-bot-eye"></span></div>
+      <div class="ms-bot-ear left"></div><div class="ms-bot-ear right"></div>
+      <div class="ms-bot-body"><span>✧</span></div>
+      <div class="ms-bot-arm left"></div><div class="ms-bot-arm right"></div>
+      <div class="ms-bot-platform"></div>
+    </div>
   </div>
-  <div class="ms-float-card card-a"><span class="ms-card-dot"></span>Inbox organized<br>Study · Work · Home</div>
-  <div class="ms-float-card card-b"><span class="ms-card-dot"></span>Tasks in focus<br>Deadlines tracked</div>
-  <div class="ms-float-card card-c"><span class="ms-card-dot"></span>MindSort AI<br>Smart message flow</div>
+  <div class="ms-float-card card-a"><span class="ms-card-dot"></span>Inbox organized<br><small>Study · Work · Home</small></div>
+  <div class="ms-float-card card-b"><span class="ms-card-dot"></span>Tasks in focus<br><small>Deadlines tracked</small></div>
+  <div class="ms-float-card card-c"><span class="ms-card-dot"></span>MindSort AI<br><small>Smart message flow</small></div>
+  <div class="ms-night-horizon" aria-hidden="true"></div>
 </section>
 """)
 
