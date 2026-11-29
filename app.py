@@ -26,7 +26,8 @@ import os
 import secrets
 import tempfile
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
+from zoneinfo import ZoneInfo
 from html import escape
 
 import gradio as gr
@@ -61,6 +62,11 @@ GMAIL_SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly"
 ]
 GMAIL_SLOTS = ("Gmail account 1", "Gmail account 2")
+INDIA_TZ = ZoneInfo("Asia/Kolkata")
+
+
+def local_today():
+    return datetime.now(INDIA_TZ).date()
 
 LOGIN_AGAIN = (
     "Your session has ended. Please refresh the page and log in again."
@@ -121,6 +127,45 @@ def setup_database():
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_messages_user
             ON messages(user_id)
+        """)
+
+        # Personal task manager: separate from email-detected tasks.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS user_tasks (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT DEFAULT '',
+                category TEXT NOT NULL DEFAULT 'Other',
+                priority TEXT NOT NULL DEFAULT 'Normal',
+                due_date DATE,
+                status TEXT NOT NULL DEFAULT 'Pending',
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_user_tasks_owner_due
+            ON user_tasks(user_id, due_date, status)
+        """)
+
+        # Notifications are generated idempotently for each task/deadline.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS task_notifications (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                task_id BIGINT NOT NULL REFERENCES user_tasks(id) ON DELETE CASCADE,
+                notification_type TEXT NOT NULL,
+                due_date DATE NOT NULL,
+                message TEXT NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                is_read BOOLEAN NOT NULL DEFAULT FALSE,
+                UNIQUE(task_id, notification_type, due_date)
+            )
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_task_notifications_owner
+            ON task_notifications(user_id, is_read, created_at DESC)
         """)
 
         conn.commit()
@@ -439,12 +484,279 @@ def organize_message(message, request: gr.Request):
 
 
 # ============================================================
-# 7. TASKS AND REMINDERS
+# 7. TASKS, PERSONAL TASK MANAGER AND IN-APP REMINDERS
 # ============================================================
 
+TASK_CATEGORIES = ["Study", "Hackathon", "Work", "Home", "Other"]
+TASK_PRIORITIES = ["High", "Medium", "Low", "Normal"]
+TASK_STATUSES = ["Pending", "Completed", "Delayed"]
+
+
+def generate_task_notifications(user_id):
+    """
+    Create in-app reminders for active tasks.
+    Reminders are generated when MindSort is opened/refreshed:
+      - 3 days before the due date
+      - On the due date
+      - After the due date while unfinished
+    A unique database key prevents duplicate notifications.
+    """
+    today = local_today()
+    conn = connect_db()
+    created = 0
+    try:
+        tasks = conn.execute(
+            """
+            SELECT id, title, due_date, status
+            FROM user_tasks
+            WHERE user_id = %s
+              AND status <> 'Completed'
+              AND due_date IS NOT NULL
+            """,
+            (user_id,),
+        ).fetchall()
+
+        for task in tasks:
+            due = task["due_date"]
+            if isinstance(due, str):
+                due = date.fromisoformat(due[:10])
+            days_left = (due - today).days
+
+            if days_left == 3:
+                kind = "three_day"
+                message = (
+                    f"Reminder: “{task['title']}” is due in 3 days "
+                    f"({due.strftime('%d %b %Y')})."
+                )
+            elif days_left == 0:
+                kind = "due_today"
+                message = (
+                    f"Due today: “{task['title']}” is still marked "
+                    "unfinished. Complete it or update its deadline."
+                )
+            elif days_left < 0:
+                kind = "overdue"
+                message = (
+                    f"Overdue: “{task['title']}” was due "
+                    f"{due.strftime('%d %b %Y')}. Update it or mark it completed."
+                )
+            else:
+                continue
+
+            result = conn.execute(
+                """
+                INSERT INTO task_notifications
+                    (user_id, task_id, notification_type, due_date, message)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (task_id, notification_type, due_date) DO NOTHING
+                """,
+                (user_id, task["id"], kind, due, message),
+            )
+            created += max(result.rowcount, 0)
+
+        conn.commit()
+    finally:
+        conn.close()
+    return created
+
+
+def add_personal_task(title, description, category_name, priority_name,
+                      due_date_value, request: gr.Request):
+    user_id = current_user_id(request)
+    if not user_id:
+        return LOGIN_AGAIN
+
+    title = (title or "").strip()
+    description = (description or "").strip()
+    if not title:
+        return "Please enter a task title."
+    if len(title) > 180:
+        return "Please keep the task title under 180 characters."
+    if len(description) > 2000:
+        return "Please keep the description under 2,000 characters."
+
+    category_name = category_name if category_name in TASK_CATEGORIES else "Other"
+    priority_name = priority_name if priority_name in TASK_PRIORITIES else "Normal"
+
+    parsed_due = None
+    if due_date_value:
+        try:
+            parsed_due = date.fromisoformat(str(due_date_value)[:10])
+        except (TypeError, ValueError):
+            return "Please choose a valid deadline."
+
+    conn = connect_db()
+    try:
+        conn.execute(
+            """
+            INSERT INTO user_tasks
+                (user_id, title, description, category, priority, due_date, status)
+            VALUES (%s, %s, %s, %s, %s, %s, 'Pending')
+            """,
+            (user_id, title, description, category_name, priority_name, parsed_due),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    generate_task_notifications(user_id)
+    return f"Task added: **{escape(title)}**"
+
+
+def render_personal_tasks(request: gr.Request):
+    user_id = current_user_id(request)
+    if not user_id:
+        return LOGIN_AGAIN
+
+    generate_task_notifications(user_id)
+    df = read_df(
+        """
+        SELECT id, title, description, category, priority, due_date, status
+        FROM user_tasks
+        WHERE user_id = %s
+        ORDER BY
+            CASE WHEN status = 'Completed' THEN 1 ELSE 0 END,
+            due_date NULLS LAST,
+            id DESC
+        """,
+        (user_id,),
+    )
+    if df.empty:
+        return "No personal tasks yet. Add your first task above."
+
+    lines = ["## Your personal tasks"]
+    today = local_today()
+    for _, row in df.iterrows():
+        due = row["due_date"]
+        due_text = "No deadline"
+        overdue = False
+        if pd.notna(due):
+            due_date = due.date() if hasattr(due, "date") else date.fromisoformat(str(due)[:10])
+            due_text = due_date.strftime("%d %b %Y")
+            overdue = due_date < today and row["status"] != "Completed"
+
+        status_text = "Overdue" if overdue else str(row["status"])
+        description = str(row["description"] or "").strip()
+        lines.append(
+            f"### #{int(row['id'])} — {escape(str(row['title']))}\n"
+            f"- **Category:** {escape(str(row['category']))} · "
+            f"**Priority:** {escape(str(row['priority']))}\n"
+            f"- **Deadline:** {due_text} · **Status:** {status_text}\n"
+            + (f"- {escape(description[:400])}\n" if description else "")
+        )
+    return "\n".join(lines)
+
+
+def update_personal_task_status(task_id, status_value, request: gr.Request):
+    user_id = current_user_id(request)
+    if not user_id:
+        return LOGIN_AGAIN
+    if status_value not in TASK_STATUSES:
+        return "Choose Pending, Completed or Delayed."
+    try:
+        task_id = int(task_id)
+    except (TypeError, ValueError, OverflowError):
+        return "Enter a valid task ID."
+
+    conn = connect_db()
+    try:
+        cur = conn.execute(
+            """
+            UPDATE user_tasks
+            SET status = %s, updated_at = CURRENT_TIMESTAMP
+            WHERE id = %s AND user_id = %s
+            """,
+            (status_value, task_id, user_id),
+        )
+        changed = cur.rowcount
+        conn.commit()
+    finally:
+        conn.close()
+
+    if not changed:
+        return "That task ID was not found in your account."
+    generate_task_notifications(user_id)
+    return f"Task #{task_id} status updated to **{status_value}**."
+
+
+def update_personal_task_deadline(task_id, new_due_date, request: gr.Request):
+    user_id = current_user_id(request)
+    if not user_id:
+        return LOGIN_AGAIN
+    try:
+        task_id = int(task_id)
+        parsed_due = date.fromisoformat(str(new_due_date)[:10])
+    except (TypeError, ValueError, OverflowError):
+        return "Enter a valid task ID and choose a new deadline."
+
+    conn = connect_db()
+    try:
+        cur = conn.execute(
+            """
+            UPDATE user_tasks
+            SET due_date = %s, status = 'Pending',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = %s AND user_id = %s AND status <> 'Completed'
+            """,
+            (parsed_due, task_id, user_id),
+        )
+        changed = cur.rowcount
+        conn.commit()
+    finally:
+        conn.close()
+
+    if not changed:
+        return "Task not found, or it is already completed."
+    generate_task_notifications(user_id)
+    return f"Deadline for task #{task_id} updated to **{parsed_due.strftime('%d %b %Y')}**."
+
+
+def render_notifications(request: gr.Request):
+    user_id = current_user_id(request)
+    if not user_id:
+        return LOGIN_AGAIN
+
+    generate_task_notifications(user_id)
+    df = read_df(
+        """
+        SELECT id, message, created_at, is_read
+        FROM task_notifications
+        WHERE user_id = %s
+        ORDER BY created_at DESC, id DESC
+        LIMIT 40
+        """,
+        (user_id,),
+    )
+    if df.empty:
+        return "You're all caught up. No task notifications yet."
+
+    unread = int((df["is_read"] == False).sum())  # noqa: E712
+    lines = [f"## Notifications ({unread} unread)"]
+    for _, row in df.iterrows():
+        prefix = "🔔" if not bool(row["is_read"]) else "✓"
+        lines.append(f"- {prefix} {escape(str(row['message']))}")
+    return "\n".join(lines)
+
+
+def mark_notifications_read(request: gr.Request):
+    user_id = current_user_id(request)
+    if not user_id:
+        return LOGIN_AGAIN
+    conn = connect_db()
+    try:
+        conn.execute(
+            "UPDATE task_notifications SET is_read = TRUE WHERE user_id = %s",
+            (user_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return "All notifications marked as read."
+
+
+# Keep the email-derived task list available alongside personal tasks.
 def get_reminders(request: gr.Request):
     user_id = current_user_id(request)
-
     if not user_id:
         return LOGIN_AGAIN
 
@@ -459,71 +771,51 @@ def get_reminders(request: gr.Request):
         """,
         (user_id,),
     )
-
     if df.empty:
-        return "No pending tasks found."
-
+        return "No email-detected tasks found."
     return df.to_string(index=False)
 
 
 def complete_task(task_id, request: gr.Request):
     user_id = current_user_id(request)
-
     if not user_id:
         return LOGIN_AGAIN
-
     if task_id is None:
         return "Please enter a task ID."
-
     try:
         task_id = int(task_id)
     except (TypeError, ValueError, OverflowError):
         return "Please enter a valid task ID."
 
     conn = connect_db()
-
     try:
         cur = conn.execute(
             """
             UPDATE messages
             SET completed = 1
-            WHERE id = %s
-              AND user_id = %s
-              AND is_task = 'Yes'
+            WHERE id = %s AND user_id = %s AND is_task = 'Yes'
             """,
             (task_id, user_id),
         )
         changed = cur.rowcount
         conn.commit()
-
     finally:
         conn.close()
-
-    return (
-        "Task marked as completed."
-        if changed
-        else "Task ID not found in your pending tasks."
-    )
+    return "Email task marked as completed." if changed else "Task ID not found."
 
 
 # ============================================================
 # 8. SEARCH AND FILTERS
 # ============================================================
 
-def advanced_search(
-    keyword,
-    category_name,
-    priority_name,
-    request: gr.Request,
-):
+def advanced_search(keyword, category_name, priority_name, request: gr.Request):
     user_id = current_user_id(request)
-
     if not user_id:
-        return pd.DataFrame()
+        return "<p>Please refresh the page and log in again.</p>"
 
     query = """
-        SELECT id, message, category, is_task,
-               deadline, priority, completed
+        SELECT id, message, category, is_task, deadline, priority,
+               completed, gmail_account, gmail_message_id, created_at
         FROM messages
         WHERE user_id = %s
     """
@@ -532,18 +824,51 @@ def advanced_search(
     if keyword and keyword.strip():
         query += " AND message ILIKE %s"
         values.append("%" + keyword.strip() + "%")
-
     if category_name and category_name != "All":
         query += " AND category = %s"
         values.append(category_name)
-
     if priority_name and priority_name != "All":
         query += " AND priority = %s"
         values.append(priority_name)
 
-    query += " ORDER BY id DESC"
+    query += " ORDER BY id DESC LIMIT 100"
+    df = read_df(query, values)
+    if df.empty:
+        return "<div class='ms-empty'>No matching messages found.</div>"
 
-    return read_df(query, values)
+    cards = []
+    for _, row in df.iterrows():
+        body = str(row["message"] or "")
+        preview = escape(body[:650])
+        if len(body) > 650:
+            preview += "…"
+        category_text = escape(str(row["category"] or "Uncategorized"))
+        priority_text = escape(str(row["priority"] or "Normal"))
+        deadline_text = escape(str(row["deadline"] or "Not specified"))
+        task_text = escape(str(row["is_task"] or "No"))
+        completed_text = "Completed" if int(row["completed"] or 0) else "Pending"
+
+        gmail_id = row["gmail_message_id"]
+        if pd.notna(gmail_id) and str(gmail_id).strip():
+            safe_id = escape(str(gmail_id).strip(), quote=True)
+            # Gmail's message hash uses the provider message ID.
+            link_html = (
+                f"<a class='ms-open-mail' href='https://mail.google.com/mail/u/0/#all/{safe_id}' "
+                "target='_blank' rel='noopener noreferrer'>Open in Gmail ↗</a>"
+            )
+        else:
+            link_html = "<span class='ms-muted'>Manual message · no Gmail link</span>"
+
+        cards.append(
+            "<article class='ms-result'>"
+            f"<div class='ms-result-top'><span>#{int(row['id'])}</span>"
+            f"<span>{category_text}</span><span>{priority_text} priority</span></div>"
+            f"<div class='ms-result-body'>{preview}</div>"
+            f"<div class='ms-result-meta'>Task: {task_text} · Deadline: {deadline_text} · {completed_text}</div>"
+            f"<div class='ms-result-link'>{link_html}</div>"
+            "</article>"
+        )
+    return "<div class='ms-results'>" + "".join(cards) + "</div>"
 
 
 # ============================================================
@@ -556,42 +881,52 @@ def dashboard(request: gr.Request):
     if not user_id:
         return LOGIN_AGAIN
 
+    generate_task_notifications(user_id)
     df = read_df(
         "SELECT * FROM messages WHERE user_id = %s",
         (user_id,),
     )
-
-    if df.empty:
-        return (
-            "No messages available yet. Import your Gmail inbox "
-            "or summarize a message first."
-        )
+    personal = read_df(
+        "SELECT id, status FROM user_tasks WHERE user_id = %s",
+        (user_id,),
+    )
+    notification_df = read_df(
+        "SELECT id, is_read FROM task_notifications WHERE user_id = %s",
+        (user_id,),
+    )
 
     total = len(df)
-    task_df = df[df["is_task"] == "Yes"]
-    tasks = len(task_df)
-    completed = len(task_df[task_df["completed"] == 1])
-    pending = tasks - completed
+    email_tasks = df[df["is_task"] == "Yes"] if not df.empty else pd.DataFrame()
+    personal_total = len(personal)
+    personal_completed = int((personal["status"] == "Completed").sum()) if not personal.empty else 0
+    personal_pending = personal_total - personal_completed
+    unread = int((notification_df["is_read"] == False).sum()) if not notification_df.empty else 0  # noqa: E712
 
-    category_counts = df["category"].fillna("Uncategorized").value_counts()
-    priority_counts = df["priority"].fillna("Normal").value_counts()
+    if df.empty:
+        category_text = "No categorized messages yet."
+        priority_text = "No priority data yet."
+    else:
+        category_text = df["category"].fillna("Uncategorized").value_counts().to_string()
+        priority_text = df["priority"].fillna("Normal").value_counts().to_string()
 
     return f"""# MindSort AI Dashboard
 
 | Metric | Count |
 |---|---:|
-| Total messages | {total} |
-| Total tasks | {tasks} |
-| Completed tasks | {completed} |
-| Pending tasks | {pending} |
+| Organized messages | {total} |
+| Email-detected tasks | {len(email_tasks)} |
+| Personal tasks | {personal_total} |
+| Personal tasks completed | {personal_completed} |
+| Personal tasks still open | {personal_pending} |
+| Unread in-app notifications | {unread} |
 
 ## Category distribution
 
-{category_counts.to_string()}
+{category_text}
 
 ## Priority distribution
 
-{priority_counts.to_string()}
+{priority_text}
 """
 
 
@@ -1124,7 +1459,7 @@ def deployment_information():
 - Set `GROQ_API_KEY` to enable optional summarization.
 - While Google's consent screen is in Testing mode, add each person's Gmail address as a test user in Google Cloud.
 
-Gmail import processes up to 100 recent inbox messages per run. It does not send, delete, archive, or modify Gmail messages. Attachments are not downloaded. WhatsApp is not connected.
+Gmail import processes up to 100 recent inbox messages per run. It does not send, delete, archive, or modify Gmail messages. Attachments are not downloaded. Personal task reminders are shown inside MindSort when the app is opened or refreshed; no reminder is sent while the app is closed. WhatsApp is not connected.
 """
 
 
@@ -1153,7 +1488,7 @@ def folders_refresh(account, request: gr.Request):
         ""
         if choices
         else folders.message_html(
-            "No folders yet. Go to the Gmail tab, fetch your inbox, "
+            "No folders yet. Go to Connections, organize your inbox, "
             "then press Refresh folders."
         )
     )
@@ -1288,18 +1623,80 @@ def training_update_summary(request: gr.Request):
 # 16. GRADIO USER INTERFACE
 # ============================================================
 
+CUSTOM_CSS = """
+:root { color-scheme: dark; }
+body, .gradio-container {
+    background: #090711 !important;
+    color: #f4efff !important;
+}
+.gradio-container {
+    background: radial-gradient(ellipse at 50% -15%, #2a1550 0%, #100b1e 38%, #090711 78%) !important;
+}
+main, .contain, .tabs, .tabitem, .block, .form {
+    background-color: transparent !important;
+}
+.block, .panel, .wrap, .gr-box, .gr-panel {
+    border-color: #34234e !important;
+}
+button.primary, .primary {
+    background: linear-gradient(135deg, #7c3aed, #5b21b6) !important;
+    border-color: #8b5cf6 !important;
+    color: white !important;
+}
+button, input, textarea, select {
+    border-color: #493263 !important;
+}
+input, textarea, select, .input-container {
+    background: #151020 !important;
+    color: #f4efff !important;
+}
+label, .prose, p, h1, h2, h3, span {
+    color: #eee7ff;
+}
+button[role="tab"] {
+    color: #c9b8e8 !important;
+}
+button[role="tab"][aria-selected="true"] {
+    color: #ffffff !important;
+    border-bottom: 2px solid #a78bfa !important;
+}
+.ms-results { display: grid; gap: 12px; }
+.ms-result {
+    background: rgba(24, 17, 39, .92);
+    border: 1px solid #493263;
+    border-radius: 14px;
+    padding: 15px;
+    margin: 10px 0;
+}
+.ms-result-top, .ms-result-meta, .ms-result-link {
+    display: flex; flex-wrap: wrap; gap: 10px;
+    color: #c4b5fd; font-size: 13px;
+}
+.ms-result-body {
+    color: #f4efff; white-space: pre-wrap;
+    margin: 12px 0; line-height: 1.55;
+}
+.ms-open-mail { color: #c4b5fd !important; font-weight: 700; text-decoration: none; }
+.ms-open-mail:hover { color: #ffffff !important; text-decoration: underline; }
+.ms-muted, .ms-empty { color: #a99abf; }
+"""
+
 with gr.Blocks(
     title="MindSort AI",
-    theme=gr.themes.Soft(),
+    theme=gr.themes.Base(
+        primary_hue="violet",
+        secondary_hue="purple",
+        neutral_hue="slate",
+    ),
+    css=CUSTOM_CSS,
 ) as app:
 
     gr.Markdown("""
 # 🧠 MindSort AI
-### Your intelligent email and message organizer
+### Your inbox, intelligently organized.
 
-MindSort organizes messages into useful categories, detects tasks,
-priorities and deadlines, and lets you choose which messages to summarize.
-Gmail importing never summarizes your emails automatically.
+MindSort sorts messages into categories and detects tasks, priorities and deadlines.
+You choose what deserves a summary — importing and organizing never summarizes automatically.
 """)
 
     who_md = gr.Markdown()
@@ -1342,27 +1739,137 @@ Gmail importing never summarizes your emails automatically.
         # TASKS
         # ----------------------------------------------------
         with gr.Tab("📋 Tasks"):
-            gr.Markdown("## Pending tasks")
+            gr.Markdown("## Personal task manager")
+            gr.Markdown(
+                "Add any task yourself, choose its category and deadline, "
+                "then mark it Pending, Completed or Delayed. MindSort creates "
+                "in-app reminders 3 days before the deadline, on the due date, "
+                "and after it becomes overdue."
+            )
 
-            task_button = gr.Button("Refresh Tasks")
-            task_output = gr.Textbox(lines=12)
+            with gr.Row():
+                personal_title = gr.Textbox(
+                    label="Task title",
+                    placeholder="Example: Register for the AI hackathon",
+                    scale=2,
+                )
+                personal_category = gr.Dropdown(
+                    TASK_CATEGORIES,
+                    value="Hackathon",
+                    label="Category",
+                )
 
-            task_button.click(
+            personal_description = gr.Textbox(
+                label="Description / notes (optional)",
+                lines=2,
+                max_lines=4,
+            )
+
+            with gr.Row():
+                personal_priority = gr.Dropdown(
+                    TASK_PRIORITIES,
+                    value="Medium",
+                    label="Priority",
+                )
+                personal_due = gr.DateTime(
+                    include_time=False,
+                    type="string",
+                    label="Deadline (optional)",
+                )
+
+            add_task_button = gr.Button("＋ Add Task", variant="primary")
+            add_task_output = gr.Markdown()
+            add_task_button.click(
+                add_personal_task,
+                inputs=[
+                    personal_title, personal_description, personal_category,
+                    personal_priority, personal_due,
+                ],
+                outputs=add_task_output,
+            )
+
+            gr.Markdown("---")
+            with gr.Row():
+                refresh_personal_tasks = gr.Button("Refresh My Tasks")
+                refresh_notifications = gr.Button("Refresh Notifications")
+
+            personal_tasks_output = gr.Markdown()
+            refresh_personal_tasks.click(
+                render_personal_tasks,
+                outputs=personal_tasks_output,
+            )
+
+            gr.Markdown("### Update a task")
+            with gr.Row():
+                update_task_id = gr.Number(label="Task ID", precision=0)
+                update_task_status = gr.Dropdown(
+                    TASK_STATUSES,
+                    value="Completed",
+                    label="New status",
+                )
+                update_status_button = gr.Button("Update Status")
+            update_status_output = gr.Markdown()
+            update_status_button.click(
+                update_personal_task_status,
+                inputs=[update_task_id, update_task_status],
+                outputs=update_status_output,
+            )
+
+            with gr.Row():
+                deadline_task_id = gr.Number(label="Task ID to reschedule", precision=0)
+                new_task_deadline = gr.DateTime(
+                    include_time=False,
+                    type="string",
+                    label="New deadline",
+                )
+                update_deadline_button = gr.Button("Update Deadline")
+            update_deadline_output = gr.Markdown()
+            update_deadline_button.click(
+                update_personal_task_deadline,
+                inputs=[deadline_task_id, new_task_deadline],
+                outputs=update_deadline_output,
+            )
+
+            gr.Markdown("---")
+            gr.Markdown("## In-app notifications")
+            notifications_output = gr.Markdown()
+            refresh_notifications.click(
+                render_notifications,
+                outputs=notifications_output,
+            )
+            with gr.Row():
+                mark_read_button = gr.Button("Mark All Notifications Read")
+                refresh_both_button = gr.Button("Refresh Tasks + Notifications")
+            mark_read_output = gr.Markdown()
+            mark_read_button.click(
+                mark_notifications_read,
+                outputs=mark_read_output,
+            )
+            refresh_both_button.click(
+                render_personal_tasks,
+                outputs=personal_tasks_output,
+            )
+            refresh_both_button.click(
+                render_notifications,
+                outputs=notifications_output,
+            )
+
+            gr.Markdown("---")
+            gr.Markdown("## Tasks detected from your emails")
+            email_task_button = gr.Button("Refresh Email Tasks")
+            email_task_output = gr.Textbox(lines=10, label="Email-detected tasks")
+            email_task_button.click(
                 get_reminders,
-                outputs=task_output,
+                outputs=email_task_output,
             )
-
-            task_id = gr.Number(
-                label="Task ID to complete",
-                precision=0,
-            )
-            complete_button = gr.Button("Mark Completed")
-            complete_output = gr.Textbox()
-
-            complete_button.click(
+            with gr.Row():
+                email_task_id = gr.Number(label="Email task ID", precision=0)
+                email_complete_button = gr.Button("Mark Email Task Completed")
+            email_complete_output = gr.Markdown()
+            email_complete_button.click(
                 complete_task,
-                inputs=task_id,
-                outputs=complete_output,
+                inputs=email_task_id,
+                outputs=email_complete_output,
             )
 
         # ----------------------------------------------------
@@ -1391,7 +1898,7 @@ Gmail importing never summarizes your emails automatically.
             )
 
             search_button = gr.Button("Search")
-            search_output = gr.Dataframe()
+            search_output = gr.HTML()
 
             search_button.click(
                 advanced_search,
@@ -1411,6 +1918,20 @@ Gmail importing never summarizes your emails automatically.
                 outputs=dashboard_output,
             )
 
+            gr.Markdown("## 🔔 Notifications")
+            dashboard_notifications_output = gr.Markdown()
+            dashboard_notifications_button = gr.Button("Refresh Notifications")
+            dashboard_notifications_button.click(
+                render_notifications,
+                outputs=dashboard_notifications_output,
+            )
+            dashboard_mark_read_button = gr.Button("Mark Notifications Read")
+            dashboard_mark_read_output = gr.Markdown()
+            dashboard_mark_read_button.click(
+                mark_notifications_read,
+                outputs=dashboard_mark_read_output,
+            )
+
         # ----------------------------------------------------
         # EXPORT
         # ----------------------------------------------------
@@ -1426,9 +1947,9 @@ Gmail importing never summarizes your emails automatically.
         # ----------------------------------------------------
         # GMAIL
         # ----------------------------------------------------
-        with gr.Tab("📧 Gmail"):
+        with gr.Tab("🔗 Connections"):
             gr.Markdown("""
-## Connect your Gmail accounts
+## Connect your email accounts
 
 Connect up to two accounts. MindSort reads recent inbox messages,
 categorizes them, and detects tasks, priority and deadlines.
@@ -1494,7 +2015,7 @@ or modify your Gmail messages. Importing does not run summarization.
         # ----------------------------------------------------
         # FOLDERS
         # ----------------------------------------------------
-        with gr.Tab("📁 Folders"):
+        with gr.Tab("✉️ Mail"):
             gr.Markdown(
                 "Pick an account, then choose a folder to open its emails. "
                 "Touch an email subject to open that message in Gmail."
@@ -1678,6 +2199,23 @@ Your training examples are private to your account.
         who_am_i,
         inputs=None,
         outputs=who_md,
+    )
+
+    # Generate any reminders that became due while the app was closed.
+    app.load(
+        render_notifications,
+        inputs=None,
+        outputs=notifications_output,
+    )
+    app.load(
+        render_notifications,
+        inputs=None,
+        outputs=dashboard_notifications_output,
+    )
+    app.load(
+        render_personal_tasks,
+        inputs=None,
+        outputs=personal_tasks_output,
     )
 
     app.load(
