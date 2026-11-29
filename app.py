@@ -205,18 +205,27 @@ def organize_message(message, request: gr.Request):
         return LOGIN_AGAIN
 
     if not message or not message.strip():
-        return "Please enter a message."
+        return "Please paste some text to summarize."
 
     message = message.strip()
 
     if len(message) > MAX_MESSAGE_LENGTH:
-        return f"Please keep the message under {MAX_MESSAGE_LENGTH} characters."
+        return f"Please keep the text under {MAX_MESSAGE_LENGTH} characters."
 
-    category_name, confidence = classify_message(message)
+    # Summary: the most important sentences from the pasted text
+    points = folders.extract_key_points(message, limit=5)
+    if not points:
+        points = [message[:250] + ("…" if len(message) > 250 else "")]
+
+    # Extra details
+    folder = folders.classify_folder("", message, user_id)
+    open_iso, close_iso = folders.detect_open_close(message, datetime.now().date())
     priority = detect_priority(message)
     task = detect_task(message)
-    deadline = detect_deadline(message)
+    deadline = close_iso or detect_deadline(message)
+    category_name, confidence = classify_message(message)
 
+    # Still saved, so Tasks, Search and Dashboard keep working
     conn = connect_db()
     try:
         conn.execute("""
@@ -231,14 +240,24 @@ def organize_message(message, request: gr.Request):
     finally:
         conn.close()
 
-    return f"""
-### Message organized successfully!
+    summary = "\n".join(f"- {p}" for p in points)
+    dates = ""
+    if open_iso:
+        dates += f"- **Opens:** {open_iso}\n"
+    if close_iso:
+        dates += f"- **Closes / deadline:** {close_iso}\n"
 
-- **Category:** {category_name}
-- **AI confidence:** {confidence}%
-- **Task:** {task}
+    return f"""
+### Summary
+
+{summary}
+
+### Details
+
+- **Folder:** {folder}
 - **Priority:** {priority}
-- **Deadline:** {deadline}
+- **Task:** {task}
+{dates or "- **Deadline:** Not specified"}
 """
 
 
@@ -847,15 +866,19 @@ with gr.Blocks(title="MindSort AI", theme=gr.themes.Soft()) as app:
 
     with gr.Tabs():
 
-        # ORGANIZE
-        with gr.Tab("📩 Organize"):
-            message = gr.Textbox(
-                label="Enter your message",
-                placeholder="Example: Submit mathematics assignment tomorrow",
-                lines=4,
-                max_lines=8
+        # SUMMARIZE
+        with gr.Tab("📝 Summarize"):
+            gr.Markdown(
+                "Paste an email, notice or message and get the key points, "
+                "dates and folder."
             )
-            organize_button = gr.Button("Organize Message", variant="primary")
+            message = gr.Textbox(
+                label="Paste your text here",
+                placeholder="Paste the full email or message...",
+                lines=8,
+                max_lines=15
+            )
+            organize_button = gr.Button("Summarize", variant="primary")
             organize_output = gr.Markdown()
             organize_button.click(organize_message, inputs=message, outputs=organize_output)
 
