@@ -55,6 +55,10 @@ from database import connect_db, read_df
 MAX_MESSAGE_LENGTH = 5000
 GROQ_MODEL = "openai/gpt-oss-20b"
 
+# Change this value to: violet, ocean, emerald, or sunset.
+# You can also set MINDSORT_VISUAL_THEME in Render environment variables.
+VISUAL_THEME = os.environ.get("MINDSORT_VISUAL_THEME", "violet").strip().lower()
+
 GOOGLE_REDIRECT_URI = (
     "https://mindsort-ai.onrender.com/oauth2callback"
 )
@@ -1623,63 +1627,188 @@ def training_update_summary(request: gr.Request):
 # 16. GRADIO USER INTERFACE
 # ============================================================
 
+VISUAL_PRESETS = {
+    "violet": {"bg": "#070510", "panel": "#110c20", "accent": "#9b6bff", "accent2": "#42d9ff", "glow": "rgba(145, 82, 255, .30)"},
+    "ocean": {"bg": "#06111c", "panel": "#0b1a2a", "accent": "#38bdf8", "accent2": "#818cf8", "glow": "rgba(56, 189, 248, .28)"},
+    "emerald": {"bg": "#06140f", "panel": "#0b2119", "accent": "#34d399", "accent2": "#22d3ee", "glow": "rgba(52, 211, 153, .25)"},
+    "sunset": {"bg": "#160b14", "panel": "#24101f", "accent": "#fb7185", "accent2": "#fbbf24", "glow": "rgba(251, 113, 133, .25)"},
+}
+ACTIVE_VISUAL = VISUAL_PRESETS.get(VISUAL_THEME, VISUAL_PRESETS["violet"])
+
 CUSTOM_CSS = """
-:root { color-scheme: dark; }
-body, .gradio-container {
-    background: #090711 !important;
-    color: #f4efff !important;
+:root {
+    color-scheme: dark !important;
+    --ms-bg: __BG__;
+    --ms-panel: __PANEL__;
+    --ms-accent: __ACCENT__;
+    --ms-accent-2: __ACCENT2__;
+    --ms-glow: __GLOW__;
+    --ms-text: #f5f0ff;
+    --ms-muted: #b8a9d0;
+    --ms-border: rgba(180, 145, 255, .25);
+}
+html, body {
+    background: var(--ms-bg) !important;
+    color: var(--ms-text) !important;
+}
+body {
+    background-image:
+      radial-gradient(ellipse at 50% -10%, var(--ms-glow), transparent 55%),
+      linear-gradient(145deg, #090713, var(--ms-bg) 65%, #080611) !important;
 }
 .gradio-container {
-    background: radial-gradient(ellipse at 50% -15%, #2a1550 0%, #100b1e 38%, #090711 78%) !important;
+    background: transparent !important;
+    color: var(--ms-text) !important;
+    max-width: 1500px !important;
 }
-main, .contain, .tabs, .tabitem, .block, .form {
+.gradio-container main { background: transparent !important; }
+.gradio-container .contain,
+.gradio-container .tabs,
+.gradio-container .tabitem,
+.gradio-container .form,
+.gradio-container .wrap,
+.gradio-container .block,
+.gradio-container .panel,
+.gradio-container .gr-box,
+.gradio-container .gr-panel {
     background-color: transparent !important;
+    color: var(--ms-text) !important;
+    border-color: var(--ms-border) !important;
 }
-.block, .panel, .wrap, .gr-box, .gr-panel {
-    border-color: #34234e !important;
+.gradio-container input,
+.gradio-container textarea,
+.gradio-container select,
+.gradio-container [role="listbox"],
+.gradio-container .input-container {
+    background: var(--ms-panel) !important;
+    color: var(--ms-text) !important;
+    border: 1px solid var(--ms-border) !important;
 }
-button.primary, .primary {
-    background: linear-gradient(135deg, #7c3aed, #5b21b6) !important;
-    border-color: #8b5cf6 !important;
-    color: white !important;
+.gradio-container input::placeholder,
+.gradio-container textarea::placeholder { color: #9c8bb7 !important; }
+.gradio-container button:not([role="tab"]) {
+    background: linear-gradient(135deg, var(--ms-accent), #5b35b6) !important;
+    color: #fff !important;
+    border: 1px solid var(--ms-accent) !important;
+    box-shadow: 0 5px 20px var(--ms-glow) !important;
 }
-button, input, textarea, select {
-    border-color: #493263 !important;
+.gradio-container button[role="tab"] {
+    background: rgba(17, 12, 32, .78) !important;
+    color: #d4c6ef !important;
+    border: 1px solid transparent !important;
+    box-shadow: none !important;
 }
-input, textarea, select, .input-container {
-    background: #151020 !important;
-    color: #f4efff !important;
+.gradio-container button[role="tab"][aria-selected="true"] {
+    color: #fff !important;
+    border-color: var(--ms-accent) !important;
+    background: rgba(80, 48, 130, .42) !important;
 }
-label, .prose, p, h1, h2, h3, span {
-    color: #eee7ff;
+.gradio-container label,
+.gradio-container p,
+.gradio-container h1,
+.gradio-container h2,
+.gradio-container h3,
+.gradio-container span,
+.gradio-container .prose { color: var(--ms-text); }
+.gradio-container table { color: var(--ms-text) !important; }
+.gradio-container th, .gradio-container td {
+    background: rgba(17, 12, 32, .82) !important;
+    border-color: var(--ms-border) !important;
+    color: var(--ms-text) !important;
 }
-button[role="tab"] {
-    color: #c9b8e8 !important;
+/* Fixed decorative scene: always behind the working interface. */
+.ms-scene {
+    position: fixed; inset: 0; z-index: 0; pointer-events: none;
+    overflow: hidden; opacity: .78;
+    background:
+      radial-gradient(circle at 18% 25%, var(--ms-glow), transparent 27%),
+      radial-gradient(circle at 82% 75%, rgba(52, 211, 255, .10), transparent 25%);
 }
-button[role="tab"][aria-selected="true"] {
-    color: #ffffff !important;
-    border-bottom: 2px solid #a78bfa !important;
+.ms-scene::before, .ms-scene::after {
+    content: ""; position: absolute; border-radius: 50%; filter: blur(1px);
+    animation: ms-drift 18s ease-in-out infinite alternate;
 }
+.ms-scene::before {
+    width: 7px; height: 7px; left: 12%; top: 30%; background: var(--ms-accent-2);
+    box-shadow: 18vw 12vh 0 1px var(--ms-accent), 34vw -15vh 0 0 var(--ms-accent-2),
+      61vw 34vh 0 1px var(--ms-accent), 79vw -7vh 0 0 var(--ms-accent-2),
+      88vw 55vh 0 1px var(--ms-accent), 47vw 67vh 0 0 var(--ms-accent-2);
+}
+.ms-scene::after {
+    width: 260px; height: 260px; right: -90px; top: 12%;
+    background: radial-gradient(circle, var(--ms-glow), transparent 70%);
+}
+.ms-orb-wrap {
+    position: absolute; width: 310px; height: 310px; left: 50%; top: 52%;
+    transform: translate(-50%, -50%); perspective: 900px;
+    filter: drop-shadow(0 0 55px var(--ms-glow)); opacity: .68;
+}
+.ms-orb {
+    position: absolute; inset: 42px; border-radius: 50%;
+    background:
+      radial-gradient(circle at 32% 27%, rgba(255,255,255,.95) 0 1%, transparent 8%),
+      radial-gradient(circle at 35% 30%, var(--ms-accent-2), transparent 25%),
+      radial-gradient(circle at 68% 72%, var(--ms-accent), transparent 42%),
+      radial-gradient(circle at 50% 50%, #20113e 0%, #100a20 58%, #05040c 100%);
+    box-shadow: inset -18px -22px 45px rgba(0,0,0,.72), inset 10px 8px 30px rgba(255,255,255,.14), 0 0 45px var(--ms-glow);
+    animation: ms-pulse 7s ease-in-out infinite alternate;
+}
+.ms-orb::before {
+    content: ""; position: absolute; inset: 12px; border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.18);
+    background: repeating-linear-gradient(115deg, transparent 0 13px, rgba(255,255,255,.07) 14px 15px, transparent 16px 28px);
+    transform: rotate(-22deg);
+}
+.ms-ring {
+    position: absolute; inset: 18px 0; border: 1px solid var(--ms-accent-2);
+    border-radius: 50%; transform: rotateX(68deg) rotateZ(-22deg);
+    box-shadow: 0 0 16px var(--ms-glow); animation: ms-spin 15s linear infinite;
+}
+.ms-ring.ring-two {
+    inset: 0 35px; border-color: var(--ms-accent);
+    transform: rotateY(67deg) rotateZ(25deg); animation-duration: 19s; animation-direction: reverse;
+}
+.ms-float-card {
+    position: absolute; min-width: 118px; padding: 10px 13px;
+    border: 1px solid var(--ms-border); border-radius: 13px;
+    background: linear-gradient(145deg, rgba(31,22,52,.72), rgba(12,10,24,.55));
+    color: #eee7ff; font: 600 11px/1.5 system-ui, sans-serif;
+    box-shadow: 0 10px 35px rgba(0,0,0,.22); backdrop-filter: blur(9px);
+    animation: ms-float 8s ease-in-out infinite;
+}
+.ms-float-card.card-a { left: 8%; top: 25%; }
+.ms-float-card.card-b { right: 9%; bottom: 23%; animation-delay: -3s; }
+.ms-float-card.card-c { right: 17%; top: 17%; animation-delay: -5s; }
+.ms-card-dot { display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--ms-accent-2); margin-right:6px; }
+@keyframes ms-spin { to { transform: rotateX(68deg) rotateZ(338deg); } }
+@keyframes ms-float { 0%,100% { translate: 0 0; } 50% { translate: 0 -13px; } }
+@keyframes ms-drift { to { transform: translate3d(22px,-18px,0); } }
+@keyframes ms-pulse { to { transform: scale(1.045); filter: brightness(1.18); } }
 .ms-results { display: grid; gap: 12px; }
 .ms-result {
-    background: rgba(24, 17, 39, .92);
-    border: 1px solid #493263;
-    border-radius: 14px;
-    padding: 15px;
-    margin: 10px 0;
+    background: rgba(20, 14, 34, .94); border: 1px solid var(--ms-border);
+    border-radius: 14px; padding: 15px; margin: 10px 0;
 }
 .ms-result-top, .ms-result-meta, .ms-result-link {
-    display: flex; flex-wrap: wrap; gap: 10px;
-    color: #c4b5fd; font-size: 13px;
+    display: flex; flex-wrap: wrap; gap: 10px; color: #c4b5fd; font-size: 13px;
 }
-.ms-result-body {
-    color: #f4efff; white-space: pre-wrap;
-    margin: 12px 0; line-height: 1.55;
+.ms-result-body { color: var(--ms-text); white-space: pre-wrap; margin: 12px 0; line-height: 1.55; }
+.ms-open-mail { color: var(--ms-accent-2) !important; font-weight: 700; text-decoration: none; }
+.ms-open-mail:hover { color: #fff !important; text-decoration: underline; }
+.ms-muted, .ms-empty { color: var(--ms-muted); }
+@media (max-width: 700px) {
+    .ms-orb-wrap { width: 220px; height: 220px; top: 43%; opacity: .35; }
+    .ms-float-card { transform: scale(.82); opacity: .55; }
 }
-.ms-open-mail { color: #c4b5fd !important; font-weight: 700; text-decoration: none; }
-.ms-open-mail:hover { color: #ffffff !important; text-decoration: underline; }
-.ms-muted, .ms-empty { color: #a99abf; }
+@media (prefers-reduced-motion: reduce) {
+    .ms-scene *, .ms-scene::before, .ms-scene::after { animation: none !important; }
+}
 """
+for token, key in {
+    "__BG__": "bg", "__PANEL__": "panel", "__ACCENT__": "accent",
+    "__ACCENT2__": "accent2", "__GLOW__": "glow"
+}.items():
+    CUSTOM_CSS = CUSTOM_CSS.replace(token, ACTIVE_VISUAL[key])
 
 with gr.Blocks(
     title="MindSort AI",
@@ -1690,6 +1819,19 @@ with gr.Blocks(
     ),
     css=CUSTOM_CSS,
 ) as app:
+
+    gr.HTML("""
+<div class="ms-scene" aria-hidden="true">
+  <div class="ms-orb-wrap">
+    <div class="ms-orb"></div>
+    <div class="ms-ring"></div>
+    <div class="ms-ring ring-two"></div>
+  </div>
+  <div class="ms-float-card card-a"><span class="ms-card-dot"></span>Inbox organized<br>Study · Work · Home</div>
+  <div class="ms-float-card card-b"><span class="ms-card-dot"></span>Tasks in focus<br>Deadlines tracked</div>
+  <div class="ms-float-card card-c"><span class="ms-card-dot"></span>MindSort AI<br>Smart message flow</div>
+</div>
+""")
 
     gr.Markdown("""
 # 🧠 MindSort AI
