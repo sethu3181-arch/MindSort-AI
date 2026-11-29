@@ -1,4 +1,3 @@
-
 """
 MindSort AI - PostgreSQL database connection
 Uses Neon PostgreSQL through the DATABASE_URL environment variable.
@@ -6,6 +5,7 @@ Uses Neon PostgreSQL through the DATABASE_URL environment variable.
 
 import os
 import psycopg
+import pandas as pd
 from psycopg.rows import dict_row
 
 
@@ -43,6 +43,19 @@ def test_connection():
         ).fetchone()
 
         return result["version"]
+
+    finally:
+        conn.close()
+
+
+def read_df(query, params=None):
+    """Run a SELECT query and return the result as a pandas DataFrame."""
+
+    conn = connect_db()
+
+    try:
+        rows = conn.execute(query, params or ()).fetchall()
+        return pd.DataFrame(rows)
 
     finally:
         conn.close()
