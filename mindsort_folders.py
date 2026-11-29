@@ -72,7 +72,12 @@ FOLDER_RULES = {
         "hackathon", "hack-a-thon", "buildathon", "devpost",
         "devfolio", "unstop", "coding competition",
         "innovation challenge", "hackathon registration",
-        "problem statement", "prototype competition"
+        "problem statement", "prototype competition",
+        "ideathon", "datathon", "codeathon", "hack",
+        "challenge", "competition", "prize pool", "shortlisted",
+        "round 1", "round 2", "team formation", "mentors",
+        "pitch", "demo day", "mlh", "idea submission",
+        "build a solution", "innovation", "participants"
     ],
 
     "Study": [
@@ -157,13 +162,14 @@ FOLDER_RULES = {
         "delivery", "tracking", "amazon", "flipkart"
     ],
 
+    # Strict list: no generic "password" / "sign in", because course
+    # platforms use those words in almost every email.
     "Security & Accounts": [
-        "password", "verification code", "otp",
+        "verification code", "otp", "one-time password",
         "security alert", "new login", "two-factor",
-        "sign-in", "sign in", "unauthorized access",
-        "suspicious login", "account recovery",
-        "password reset", "login attempt",
-        "account verification", "security notice"
+        "unauthorized access", "suspicious login",
+        "account recovery", "password reset", "reset your password",
+        "login attempt", "account verification", "security notice"
     ],
 
     "Newsletters & Promotions": [
@@ -173,7 +179,41 @@ FOLDER_RULES = {
 }
 
 WEIGHT = {
-    "Newsletters & Promotions": 0.5
+    "Newsletters & Promotions": 0.5,
+    "Hackathon": 1.5,
+}
+
+# The sender's address is a strong clue
+SENDER_HINTS = {
+    "Hackathon": ["devpost", "devfolio", "unstop", "hackerearth",
+                  "mlh.io", "hack2skill", "dorahacks", "kaggle"],
+    "Study": ["coursera", "udemy", "edx", "nptel", "swayam",
+              "khanacademy", "skillshare", ".edu", ".ac.in"],
+}
+
+SECURITY_SUBJECT_TERMS = [
+    "unauthorized access", "suspicious login", "security alert",
+    "password reset", "new login", "account recovery",
+    "verification code", "two-factor authentication"
+]
+
+STUDY_SUBJECT_TERMS = [
+    "assignment", "study material", "course material",
+    "lecture notes", "class notes", "study notes",
+    "online course", "course completion",
+    "course certificate", "exam", "syllabus",
+    "homework", "tutorial", "learning resources",
+    "academic notice", "training material",
+    "question paper", "course enrollment",
+    "course enrolment", "certification"
+]
+
+STOP_WORDS = {
+    "the", "and", "for", "you", "your", "are",
+    "with", "this", "that", "from", "have",
+    "has", "will", "our", "about", "please",
+    "dear", "hello", "regards", "there",
+    "their", "they", "would", "could"
 }
 
 MIN_SCORE = 2
@@ -189,14 +229,15 @@ def _hits(text, keywords):
     return total
 
 
-def classify_folder(subject, body, user_id=None, examples=None):
+def classify_folder(subject, body, user_id=None, examples=None, sender=""):
     """
-    Classify an email using folder rules and the user's
+    Classify an email using folder rules, the sender, and the user's
     own saved training examples.
     """
 
     subject = (subject or "").lower()
     body = (body or "").lower()[:3000]
+    sender = (sender or "").lower()
     full_text = subject + " " + body
 
     scores = {}
@@ -207,31 +248,22 @@ def classify_folder(subject, body, user_id=None, examples=None):
         score = (3 * subject_score + body_score) * WEIGHT.get(folder, 1)
         scores[folder] = score
 
-    study_subject_terms = [
-        "assignment", "study material", "course material",
-        "lecture notes", "class notes", "study notes",
-        "online course", "course completion",
-        "course certificate", "exam", "syllabus",
-        "homework", "tutorial", "learning resources",
-        "academic notice", "training material",
-        "question paper", "course enrollment",
-        "course enrolment", "certification"
-    ]
+    # Sender hint
+    for folder_name, hints in SENDER_HINTS.items():
+        if any(h in sender for h in hints):
+            scores[folder_name] = scores.get(folder_name, 0) + 4
 
-    if any(term in subject for term in study_subject_terms):
-        scores["Study"] = max(scores.get("Study", 0), 4)
-
-    security_terms = [
-        "unauthorized access", "suspicious login",
-        "security alert", "password reset",
-        "new login", "account recovery",
-        "verification code", "two-factor authentication"
-    ]
-
-    if any(term in subject for term in security_terms):
+    # Security only wins when the subject itself is a security message
+    if any(t in subject for t in SECURITY_SUBJECT_TERMS):
         scores["Security & Accounts"] = max(
             scores.get("Security & Accounts", 0), 5
         )
+    else:
+        scores["Security & Accounts"] = scores.get("Security & Accounts", 0) * 0.5
+
+    # Study subject terms
+    if any(term in subject for term in STUDY_SUBJECT_TERMS):
+        scores["Study"] = max(scores.get("Study", 0), 4)
 
     # Learn from this user's own corrections only.
     if examples is None and user_id and _connect:
@@ -245,17 +277,9 @@ def classify_folder(subject, body, user_id=None, examples=None):
         )
 
     if examples:
-        stop_words = {
-            "the", "and", "for", "you", "your", "are",
-            "with", "this", "that", "from", "have",
-            "has", "will", "our", "about", "please",
-            "dear", "hello", "regards", "there",
-            "their", "they", "would", "could"
-        }
-
         current_words = {
             word for word in re.findall(r"[a-z0-9]{3,}", full_text)
-            if word not in stop_words
+            if word not in STOP_WORDS
         }
 
         for example in examples:
@@ -269,7 +293,7 @@ def classify_folder(subject, body, user_id=None, examples=None):
                     r"[a-z0-9]{3,}",
                     (example["example_text"] or "").lower()
                 )
-                if word not in stop_words
+                if word not in STOP_WORDS
             }
 
             if not current_words or not example_words:
@@ -570,7 +594,7 @@ def save_folder_card(
         message_id,
         subject,
         sender,
-        classify_folder(subject, body, user_id),
+        classify_folder(subject, body, user_id, sender=sender),
         "\n".join(extract_key_points(body)),
         open_iso,
         close_iso,
@@ -718,14 +742,15 @@ def reclassify_user_cards(user_id):
     changed = 0
     try:
         rows = conn.execute("""
-            SELECT id, subject, search_text, folder
+            SELECT id, subject, sender, search_text, folder
             FROM folder_cards
             WHERE user_id = %s AND COALESCE(is_corrected, 0) = 0
         """, (user_id,)).fetchall()
 
         for r in rows:
             new_folder = classify_folder(
-                r["subject"], r["search_text"], user_id, examples
+                r["subject"], r["search_text"], user_id, examples,
+                sender=r["sender"]
             )
 
             if new_folder == r["folder"]:
