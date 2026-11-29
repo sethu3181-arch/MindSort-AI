@@ -1,16 +1,12 @@
-
 """
-MindSort AI - adaptive Gmail folders (multi-user version).
+MindSort AI - adaptive Gmail folders (multi-user version, PostgreSQL).
 
-Improved Study classification.
-Preserves existing folder cards during database migration.
 Every card and training example is scoped to its user.
 Nothing here writes to Gmail.
 """
 
 import html
 import re
-import sqlite3
 from datetime import date, datetime, timedelta
 from urllib.parse import quote
 
@@ -22,86 +18,49 @@ _connect = None
 # ------------------------------------------------------------
 
 def init(connect_db):
-    """Initialize folder cards and training examples without deleting data."""
+    """Create folder cards and training tables without deleting data."""
     global _connect
     _connect = connect_db
 
     conn = _connect()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS folder_cards (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER,
-            gmail_account TEXT DEFAULT '',
-            gmail_message_id TEXT DEFAULT '',
-            subject TEXT,
-            sender TEXT,
-            folder TEXT,
-            key_points TEXT,
-            open_date TEXT,
-            close_date TEXT,
-            received_at TEXT,
-            link TEXT,
-            search_text TEXT,
-            is_corrected INTEGER DEFAULT 0
-        )
-    """)
-
-    # Safely add missing columns to older databases.
-    # Never drop the existing table or its imported emails.
-    existing = {
-        row[1]
-        for row in cursor.execute(
-            "PRAGMA table_info(folder_cards)"
-        ).fetchall()
-    }
-
-    migrations = {
-        "user_id": "INTEGER",
-        "gmail_account": "TEXT DEFAULT ''",
-        "gmail_message_id": "TEXT DEFAULT ''",
-        "subject": "TEXT",
-        "sender": "TEXT",
-        "folder": "TEXT",
-        "key_points": "TEXT",
-        "open_date": "TEXT",
-        "close_date": "TEXT",
-        "received_at": "TEXT",
-        "link": "TEXT",
-        "search_text": "TEXT",
-        "is_corrected": "INTEGER DEFAULT 0",
-    }
-
-    for column, definition in migrations.items():
-        if column not in existing:
-            cursor.execute(
-                f"ALTER TABLE folder_cards ADD COLUMN {column} {definition}"
+    try:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS folder_cards (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT,
+                gmail_account TEXT DEFAULT '',
+                gmail_message_id TEXT DEFAULT '',
+                subject TEXT,
+                sender TEXT,
+                folder TEXT,
+                key_points TEXT,
+                open_date TEXT,
+                close_date TEXT,
+                received_at TEXT,
+                link TEXT,
+                search_text TEXT,
+                is_corrected INTEGER DEFAULT 0
             )
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS training_examples (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            example_text TEXT NOT NULL,
-            target_folder TEXT NOT NULL,
-            source TEXT DEFAULT 'correction',
-            created_at TEXT
-        )
-    """)
-
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_training_user
-        ON training_examples(user_id)
-    """)
-
-    cursor.execute("""
-        CREATE INDEX IF NOT EXISTS idx_folder_user
-        ON folder_cards(user_id)
-    """)
-
-    conn.commit()
-    conn.close()
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS training_examples (
+                id BIGSERIAL PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                example_text TEXT NOT NULL,
+                target_folder TEXT NOT NULL,
+                source TEXT DEFAULT 'correction',
+                created_at TEXT
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_training_user ON training_examples(user_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_folder_user ON folder_cards(user_id)")
+        conn.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_folder_card_unique
+            ON folder_cards(user_id, gmail_account, gmail_message_id)
+        """)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 # ------------------------------------------------------------
@@ -117,22 +76,19 @@ FOLDER_RULES = {
     ],
 
     "Study": [
-        # General academic terms
         "assignment", "assignments", "exam", "examination",
         "semester", "syllabus", "lecture", "lectures",
         "course", "courses", "coursework", "homework",
         "professor", "university", "college", "quiz",
         "timetable", "internal marks", "lab record",
 
-        # Learning materials
         "study material", "learning material", "learning resources",
         "course material", "academic material", "lecture notes",
         "class notes", "study notes", "revision notes",
         "textbook", "text books", "reference book",
         "reading material", "academic resources",
-        "educational resources", "learning resources",
+        "educational resources",
 
-        # Online learning
         "online course", "online learning", "e-learning",
         "coursera", "udemy", "edx", "nptel",
         "swayam", "khan academy", "skillshare",
@@ -140,7 +96,6 @@ FOLDER_RULES = {
         "course completion", "course certificate",
         "learning platform", "training course",
 
-        # Academic activities
         "class schedule", "class announcement",
         "academic calendar", "academic notice",
         "class test", "internal assessment",
@@ -150,7 +105,6 @@ FOLDER_RULES = {
         "record submission", "attendance",
         "student portal", "faculty", "department",
 
-        # Learning and certification
         "tutorial", "tutorials", "certification",
         "certificate course", "educational webinar",
         "training materials", "training module",
@@ -228,17 +182,14 @@ MIN_SCORE = 2
 def _hits(text, keywords):
     """Count keyword matches using word boundaries."""
     total = 0
-
     for keyword in keywords:
         pattern = r"\b" + re.escape(keyword.lower()) + r"\b"
-
         if re.search(pattern, text, re.I):
             total += 1
-
     return total
 
 
-def classify_folder(subject, body, user_id=None):
+def classify_folder(subject, body, user_id=None, examples=None):
     """
     Classify an email using folder rules and the user's
     own saved training examples.
@@ -253,15 +204,9 @@ def classify_folder(subject, body, user_id=None):
     for folder, words in FOLDER_RULES.items():
         subject_score = _hits(subject, words)
         body_score = _hits(body, words)
-
-        score = (
-            3 * subject_score + body_score
-        ) * WEIGHT.get(folder, 1)
-
+        score = (3 * subject_score + body_score) * WEIGHT.get(folder, 1)
         scores[folder] = score
 
-    # Give academic emails a better chance of being
-    # recognized when their subject contains a study term.
     study_subject_terms = [
         "assignment", "study material", "course material",
         "lecture notes", "class notes", "study notes",
@@ -276,7 +221,6 @@ def classify_folder(subject, body, user_id=None):
     if any(term in subject for term in study_subject_terms):
         scores["Study"] = max(scores.get("Study", 0), 4)
 
-    # Security messages should remain in Security & Accounts.
     security_terms = [
         "unauthorized access", "suspicious login",
         "security alert", "password reset",
@@ -290,16 +234,17 @@ def classify_folder(subject, body, user_id=None):
         )
 
     # Learn from this user's own corrections only.
-    if user_id and _connect:
+    if examples is None and user_id and _connect:
         examples = _rows(
             """
             SELECT example_text, target_folder
             FROM training_examples
-            WHERE user_id = ?
+            WHERE user_id = %s
             """,
             (user_id,)
         )
 
+    if examples:
         stop_words = {
             "the", "and", "for", "you", "your", "are",
             "with", "this", "that", "from", "have",
@@ -333,32 +278,19 @@ def classify_folder(subject, body, user_id=None):
             overlap = current_words.intersection(example_words)
 
             if len(overlap) >= 2:
-                similarity = len(overlap) / max(
-                    1, len(example_words) ** 0.5
-                )
-
+                similarity = len(overlap) / max(1, len(example_words) ** 0.5)
                 learned_score = 2.5 + similarity * 2
-
-                scores[target] = max(
-                    scores.get(target, 0),
-                    learned_score
-                )
+                scores[target] = max(scores.get(target, 0), learned_score)
 
     if not scores:
         return "Uncategorized"
 
     best = max(scores, key=scores.get)
-
-    return (
-        best
-        if scores[best] >= MIN_SCORE
-        else "Uncategorized"
-    )
+    return best if scores[best] >= MIN_SCORE else "Uncategorized"
 
 
 # ------------------------------------------------------------
 # 2. DATE DETECTION
-# Existing date detection logic preserved.
 # ------------------------------------------------------------
 
 MONTHS = {
@@ -384,9 +316,7 @@ MDY = re.compile(
     re.I
 )
 
-ISO = re.compile(
-    r"\b(?P<y>\d{4})-(?P<mo>\d{2})-(?P<d>\d{2})\b"
-)
+ISO = re.compile(r"\b(?P<y>\d{4})-(?P<mo>\d{2})-(?P<d>\d{2})\b")
 
 SHORT_RANGE = re.compile(
     rf"\b(?P<d1>\d{{1,2}})(?:st|nd|rd|th)?\s*(?:-|–|—|to|till|until)\s*"
@@ -395,10 +325,7 @@ SHORT_RANGE = re.compile(
     re.I
 )
 
-JOINER = re.compile(
-    r"^\s*(?:-|–|—|to|till|until|through)\s*$",
-    re.I
-)
+JOINER = re.compile(r"^\s*(?:-|–|—|to|till|until|through)\s*$", re.I)
 
 OPEN_WORDS = [
     "opens", "open from", "opening", "starts",
@@ -462,11 +389,7 @@ def find_dates(text, received):
 
     for m in ISO.finditer(text):
         try:
-            d = date(
-                int(m["y"]),
-                int(m["mo"]),
-                int(m["d"])
-            )
+            d = date(int(m["y"]), int(m["mo"]), int(m["d"]))
         except ValueError:
             continue
 
@@ -478,10 +401,7 @@ def find_dates(text, received):
 
 
 def _nearest(window, words):
-    return max(
-        (window.rfind(word) for word in words),
-        default=-1
-    )
+    return max((window.rfind(word) for word in words), default=-1)
 
 
 def detect_open_close(text, received):
@@ -491,7 +411,6 @@ def detect_open_close(text, received):
     items = find_dates(text, received)
 
     opens, closes = [], []
-
     i = 0
 
     while i < len(items):
@@ -511,7 +430,6 @@ def detect_open_close(text, received):
 
         else:
             window = text[max(0, s - 50):s].lower()
-
             o = _nearest(window, OPEN_WORDS)
             c = _nearest(window, CLOSE_WORDS)
 
@@ -523,18 +441,13 @@ def detect_open_close(text, received):
         i += 1
 
     today = date.today()
-
-    upcoming = [
-        d for d in closes
-        if d >= today
-    ]
+    upcoming = [d for d in closes if d >= today]
 
     close = (
         min(upcoming)
         if upcoming
         else (max(closes) if closes else None)
     )
-
     opening = min(opens) if opens else None
 
     return (
@@ -578,11 +491,7 @@ def extract_key_points(body, limit=3):
         lines.append(line.strip())
 
     text = " ".join(lines)
-
-    parts = re.split(
-        r"(?<=[.!?])\s+|\s[•\-*]\s",
-        text
-    )
+    parts = re.split(r"(?<=[.!?])\s+|\s[•\-*]\s", text)
 
     cands = []
 
@@ -599,11 +508,7 @@ def extract_key_points(body, limit=3):
             cands.append(p)
 
     scored = [
-        (
-            sum(word in c.lower() for word in ACTION_WORDS),
-            i,
-            c
-        )
+        (sum(word in c.lower() for word in ACTION_WORDS), i, c)
         for i, c in enumerate(cands)
     ]
 
@@ -640,13 +545,9 @@ def save_folder_card(
     """Save a Gmail email without duplicating an existing card."""
 
     body = body or ""
-
     full_text = f"{subject}\n{body}"
 
-    open_iso, close_iso = detect_open_close(
-        full_text,
-        received.date()
-    )
+    open_iso, close_iso = detect_open_close(full_text, received.date())
 
     link = (
         f"https://mail.google.com/mail/u/"
@@ -654,14 +555,15 @@ def save_folder_card(
     )
 
     cursor.execute("""
-        INSERT OR IGNORE INTO folder_cards
+        INSERT INTO folder_cards
         (
             user_id, gmail_account, gmail_message_id,
             subject, sender, folder, key_points,
             open_date, close_date, received_at,
             link, search_text
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT DO NOTHING
     """, (
         user_id,
         account,
@@ -691,7 +593,7 @@ def training_card_choices(user_id):
     rows = _rows("""
         SELECT id, subject, sender, folder
         FROM folder_cards
-        WHERE user_id = ?
+        WHERE user_id = %s
         ORDER BY received_at DESC
         LIMIT 200
     """, (user_id,))
@@ -721,7 +623,7 @@ def get_training_card(user_id, card_id):
     rows = _rows("""
         SELECT subject, sender, folder, search_text, key_points
         FROM folder_cards
-        WHERE id = ? AND user_id = ?
+        WHERE id = %s AND user_id = %s
         LIMIT 1
     """, (card_id, user_id))
 
@@ -758,42 +660,40 @@ def correct_card(user_id, card_id, target_folder):
         return "Please select an email first."
 
     conn = _connect()
-    cursor = conn.cursor()
+    try:
+        row = conn.execute("""
+            SELECT subject, search_text
+            FROM folder_cards
+            WHERE id = %s AND user_id = %s
+        """, (card_id, user_id)).fetchone()
 
-    row = cursor.execute("""
-        SELECT subject, search_text
-        FROM folder_cards
-        WHERE id = ? AND user_id = ?
-    """, (card_id, user_id)).fetchone()
+        if not row:
+            return "That email was not found in your account."
 
-    if not row:
+        subject = row["subject"] or ""
+        body = row["search_text"] or ""
+        example_text = (subject + " " + body).strip()[:2000]
+
+        conn.execute("""
+            UPDATE folder_cards
+            SET folder = %s, is_corrected = 1
+            WHERE id = %s AND user_id = %s
+        """, (target_folder, card_id, user_id))
+
+        conn.execute("""
+            INSERT INTO training_examples
+            (user_id, example_text, target_folder, source, created_at)
+            VALUES (%s, %s, %s, 'correction', %s)
+        """, (
+            user_id,
+            example_text,
+            target_folder,
+            datetime.now().isoformat(timespec="seconds")
+        ))
+
+        conn.commit()
+    finally:
         conn.close()
-        return "That email was not found in your account."
-
-    subject = row[0] or ""
-    body = row[1] or ""
-
-    example_text = (subject + " " + body).strip()[:2000]
-
-    cursor.execute("""
-        UPDATE folder_cards
-        SET folder = ?, is_corrected = 1
-        WHERE id = ? AND user_id = ?
-    """, (target_folder, card_id, user_id))
-
-    cursor.execute("""
-        INSERT INTO training_examples
-        (user_id, example_text, target_folder, source, created_at)
-        VALUES (?, ?, ?, 'correction', ?)
-    """, (
-        user_id,
-        example_text,
-        target_folder,
-        datetime.now().isoformat(timespec="seconds")
-    ))
-
-    conn.commit()
-    conn.close()
 
     return (
         f"Correction saved! This email is now in **{target_folder}**.\n\n"
@@ -808,40 +708,40 @@ def reclassify_user_cards(user_id):
     if not user_id:
         return "Please log in again."
 
+    examples = _rows("""
+        SELECT example_text, target_folder
+        FROM training_examples
+        WHERE user_id = %s
+    """, (user_id,))
+
     conn = _connect()
-    cursor = conn.cursor()
-
-    rows = cursor.execute("""
-        SELECT id, subject, search_text, folder
-        FROM folder_cards
-        WHERE user_id = ?
-          AND COALESCE(is_corrected, 0) = 0
-    """, (user_id,)).fetchall()
-
     changed = 0
+    try:
+        rows = conn.execute("""
+            SELECT id, subject, search_text, folder
+            FROM folder_cards
+            WHERE user_id = %s AND COALESCE(is_corrected, 0) = 0
+        """, (user_id,)).fetchall()
 
-    for card_id, subject, body, old_folder in rows:
-        new_folder = classify_folder(
-            subject,
-            body,
-            user_id
-        )
+        for r in rows:
+            new_folder = classify_folder(
+                r["subject"], r["search_text"], user_id, examples
+            )
 
-        if new_folder == old_folder:
-            continue
+            if new_folder == r["folder"]:
+                continue
 
-        cursor.execute("""
-            UPDATE folder_cards
-            SET folder = ?
-            WHERE id = ?
-              AND user_id = ?
-              AND COALESCE(is_corrected, 0) = 0
-        """, (new_folder, card_id, user_id))
+            cur = conn.execute("""
+                UPDATE folder_cards
+                SET folder = %s
+                WHERE id = %s AND user_id = %s
+                  AND COALESCE(is_corrected, 0) = 0
+            """, (new_folder, r["id"], user_id))
+            changed += cur.rowcount
 
-        changed += cursor.rowcount
-
-    conn.commit()
-    conn.close()
+        conn.commit()
+    finally:
+        conn.close()
 
     return (
         f"Reclassification complete. Updated {changed} of your emails. "
@@ -858,7 +758,7 @@ def training_summary(user_id):
     rows = _rows("""
         SELECT target_folder, COUNT(*) AS total
         FROM training_examples
-        WHERE user_id = ?
+        WHERE user_id = %s
         GROUP BY target_folder
         ORDER BY total DESC
     """, (user_id,))
@@ -897,23 +797,20 @@ SORT_OPTIONS = [
 
 def _rows(sql, params=()):
     conn = _connect()
-    conn.row_factory = sqlite3.Row
-
-    rows = conn.execute(sql, params).fetchall()
-
-    conn.close()
-
-    return rows
+    try:
+        return conn.execute(sql, params).fetchall()
+    finally:
+        conn.close()
 
 
 def has_card(cursor, user_id, account, message_id):
     return cursor.execute(
         """
-        SELECT 1
+        SELECT 1 AS found
         FROM folder_cards
-        WHERE user_id = ?
-          AND gmail_account = ?
-          AND gmail_message_id = ?
+        WHERE user_id = %s
+          AND gmail_account = %s
+          AND gmail_message_id = %s
         """,
         (user_id, account, message_id)
     ).fetchone() is not None
@@ -924,11 +821,11 @@ def list_accounts(user_id):
         return []
 
     return [
-        r[0] for r in _rows(
+        r["gmail_account"] for r in _rows(
             """
             SELECT DISTINCT gmail_account
             FROM folder_cards
-            WHERE user_id = ?
+            WHERE user_id = %s
             ORDER BY gmail_account
             """,
             (user_id,)
@@ -944,8 +841,8 @@ def folder_choices(user_id, account):
         """
         SELECT folder, COUNT(*) AS n
         FROM folder_cards
-        WHERE user_id = ?
-          AND gmail_account = ?
+        WHERE user_id = %s
+          AND gmail_account = %s
         GROUP BY folder
         """,
         (user_id, account)
@@ -953,16 +850,10 @@ def folder_choices(user_id, account):
 
     rows = sorted(
         rows,
-        key=lambda r: (
-            r["folder"] == "Uncategorized",
-            -r["n"]
-        )
+        key=lambda r: (r["folder"] == "Uncategorized", -r["n"])
     )
 
-    return [
-        f"{r['folder']} ({r['n']})"
-        for r in rows
-    ]
+    return [f"{r['folder']} ({r['n']})" for r in rows]
 
 
 def _fmt(iso):
@@ -970,7 +861,6 @@ def _fmt(iso):
         return "Not mentioned"
 
     d = date.fromisoformat(iso)
-
     return f"{d.day} {d:%B %Y}"
 
 
@@ -978,9 +868,7 @@ def _badge(close_iso):
     if not close_iso:
         return ""
 
-    left = (
-        date.fromisoformat(close_iso) - date.today()
-    ).days
+    left = (date.fromisoformat(close_iso) - date.today()).days
 
     if left < 0:
         return '<span class="ms-badge ms-closed">Closed</span>'
@@ -1067,18 +955,10 @@ STYLE = """<style>
 
 
 def message_html(text):
-    return STYLE + (
-        f'<div class="ms-empty">{html.escape(text)}</div>'
-    )
+    return STYLE + f'<div class="ms-empty">{html.escape(text)}</div>'
 
 
-def render_folder(
-    user_id,
-    account,
-    folder_label,
-    keyword,
-    sort_by
-):
+def render_folder(user_id, account, folder_label, keyword, sort_by):
     if not user_id or not account or not folder_label:
         return STYLE + (
             '<div class="ms-empty">'
@@ -1094,9 +974,9 @@ def render_folder(
             """
             SELECT *
             FROM folder_cards
-            WHERE user_id = ?
-              AND gmail_account = ?
-              AND folder = ?
+            WHERE user_id = %s
+              AND gmail_account = %s
+              AND folder = %s
             """,
             (user_id, account, folder)
         )
@@ -1121,10 +1001,7 @@ def render_folder(
         "Opening date (earliest first)": ("open_date", False),
         "Opening date (latest first)": ("open_date", True),
         "Newest emails": ("received_at", True)
-    }.get(
-        sort_by,
-        ("close_date", False)
-    )
+    }.get(sort_by, ("close_date", False))
 
     dated = sorted(
         [r for r in rows if r[col]],
@@ -1132,9 +1009,7 @@ def render_folder(
         reverse=rev
     )
 
-    rows = dated + [
-        r for r in rows if not r[col]
-    ]
+    rows = dated + [r for r in rows if not r[col]]
 
     if not rows:
         return STYLE + (
@@ -1146,14 +1021,10 @@ def render_folder(
     cards = []
 
     for r in rows:
-        points = [
-            p for p in (r["key_points"] or "").split("\n")
-            if p
-        ]
+        points = [p for p in (r["key_points"] or "").split("\n") if p]
 
         lis = "".join(
-            f"<li>{html.escape(p)}</li>"
-            for p in points
+            f"<li>{html.escape(p)}</li>" for p in points
         ) or "<li>No key points detected</li>"
 
         received = (r["received_at"] or "")[:10]
@@ -1187,6 +1058,4 @@ def render_folder(
 </div>
 """)
 
-    return STYLE + (
-        f'<div class="ms-grid">{"".join(cards)}</div>'
-    )
+    return STYLE + f'<div class="ms-grid">{"".join(cards)}</div>'
