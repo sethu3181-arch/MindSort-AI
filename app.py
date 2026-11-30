@@ -2508,6 +2508,24 @@ body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),
 @media(max-width:900px) { .gradio-container .tabs { grid-template-columns:184px minmax(0,1fr) !important; gap:13px !important; } }
 @media(max-width:680px) { .gradio-container { padding:10px !important; } .gradio-container .tabs { display:flex !important; flex-direction:column !important; } .gradio-container .tabs > .tab-nav { position:relative !important; top:auto !important; width:100% !important; } .ms-dash-heading { flex-direction:column !important; align-items:flex-start !important; } }
 
+
+/* ============ CUSTOM SIDEBAR NAV (Template 3) — replaces tab bar ============ */
+#ms-shell { display:flex !important; flex-wrap:nowrap !important; align-items:flex-start !important; gap:20px !important; width:100% !important; }
+.gradio-container #ms-sidebar { flex:0 0 224px !important; width:224px !important; min-width:224px !important; max-width:224px !important; position:sticky !important; top:16px !important; padding:17px 12px !important; gap:7px !important; border:1px solid rgba(138,126,255,.19) !important; border-radius:23px !important; background:linear-gradient(180deg,rgba(10,13,34,.96),rgba(6,8,22,.97)) !important; box-shadow:0 22px 60px rgba(0,0,0,.42), inset 0 1px rgba(255,255,255,.04) !important; backdrop-filter:blur(22px) !important; }
+.gradio-container #ms-content { flex:1 1 0 !important; min-width:0 !important; }
+.gradio-container #ms-sidebar .ms-brand { color:#f4f5ff; font-size:20px; font-weight:800; padding:8px 12px 4px; }
+.gradio-container #ms-sidebar .ms-nav-caption { color:#8c91b8; font-size:9px; font-weight:800; letter-spacing:.16em; padding:2px 12px 12px; }
+.gradio-container #ms-sidebar button.ms-nav-btn { width:100% !important; min-height:43px !important; justify-content:flex-start !important; text-align:left !important; padding:10px 13px !important; border-radius:13px !important; font-size:13px !important; font-weight:650 !important; white-space:normal !important; background:transparent !important; background-image:none !important; color:#b6bddb !important; border:1px solid transparent !important; box-shadow:none !important; transition:background .2s ease, transform .2s ease, color .2s ease !important; }
+.gradio-container #ms-sidebar button.ms-nav-btn:hover { background:rgba(148,103,231,.13) !important; color:#fff !important; transform:translateX(3px) !important; filter:none !important; }
+.gradio-container #ms-sidebar button.ms-nav-btn.primary { background:linear-gradient(100deg,rgba(117,70,225,.42),rgba(63,67,168,.18)) !important; border-color:rgba(153,121,255,.36) !important; color:#fff !important; box-shadow:inset 3px 0 #9b6bff, 0 0 22px rgba(115,74,220,.12) !important; }
+@media (max-width:900px) { .gradio-container #ms-sidebar { flex-basis:184px !important; width:184px !important; min-width:184px !important; max-width:184px !important; } #ms-shell { gap:13px !important; } }
+@media (max-width:680px) {
+  #ms-shell { gap:8px !important; }
+  .gradio-container #ms-sidebar { flex-basis:118px !important; width:118px !important; min-width:118px !important; max-width:118px !important; padding:10px 6px !important; top:8px !important; border-radius:18px !important; }
+  .gradio-container #ms-sidebar .ms-brand { font-size:13px; padding:6px 6px 4px; }
+  .gradio-container #ms-sidebar .ms-nav-caption { font-size:7px; padding:2px 6px 8px; }
+  .gradio-container #ms-sidebar button.ms-nav-btn { min-height:40px !important; padding:8px !important; font-size:11px !important; line-height:1.2 !important; }
+}
 """
 for token, key in {
     "__BG__": "bg", "__PANEL__": "panel", "__ACCENT__": "accent",
@@ -2521,6 +2539,8 @@ MINDSORT_THEME = gr.themes.Base(
     secondary_hue="purple",
     neutral_hue="slate",
 )
+
+MS_NAV_LABELS = ['📝 Summarize', '📋 Tasks', '🔍 Search', '📊 Dashboard', '📥 Export', '🔗 Connections', '✉️ Mail', '🧠 Training Center', '🧪 Testing', '🚀 Deployment']
 
 with gr.Blocks(
     title="MindSort AI",
@@ -2567,254 +2587,262 @@ with gr.Blocks(
 
     who_md = gr.Markdown()
 
-    with gr.Tabs():
+    with gr.Row(elem_id="ms-shell"):
+        with gr.Column(scale=0, min_width=224, elem_id="ms-sidebar"):
+            gr.HTML('<div class="ms-brand">🧠 MindSort AI</div><div class="ms-nav-caption">WORKSPACE</div>')
+            ms_nav_buttons = [
+                gr.Button(label, variant=("primary" if i == 0 else "secondary"),
+                          elem_classes=["ms-nav-btn"])
+                for i, label in enumerate(MS_NAV_LABELS)
+            ]
+        with gr.Column(scale=1, elem_id="ms-content"):
 
-        # ----------------------------------------------------
-        # SUMMARIZE
-        # ----------------------------------------------------
-        with gr.Tab("📝 Summarize"):
-            gr.Markdown(
-                "Paste an email, notice or message below. "
-                "When you click **Summarize**, MindSort categorizes it, "
-                "detects useful task information and asks Groq to summarize "
-                "that selected message."
-            )
-
-            message = gr.Textbox(
-                label="Paste your text here",
-                placeholder="Paste the full email or message...",
-                lines=8,
-                max_lines=15,
-                max_length=MAX_MESSAGE_LENGTH,
-            )
-
-            summarize_button = gr.Button(
-                "Summarize selected message",
-                variant="primary",
-            )
-
-            summarize_output = gr.Markdown()
-
-            summarize_button.click(
-                organize_message,
-                inputs=message,
-                outputs=summarize_output,
-            )
-
-        # ----------------------------------------------------
-        # TASKS
-        # ----------------------------------------------------
-        with gr.Tab("📋 Tasks"):
-            gr.Markdown("## Personal task manager")
-            gr.Markdown(
-                "Add any task yourself, choose its category and deadline, "
-                "then mark it Pending, Completed or Delayed. MindSort creates "
-                "in-app reminders 3 days before the deadline, on the due date, "
-                "and after it becomes overdue."
-            )
-
-            with gr.Row():
-                personal_title = gr.Textbox(
-                    label="Task title",
-                    placeholder="Example: Register for the AI hackathon",
-                    scale=2,
+            # ----------------------------------------------------
+            # SUMMARIZE
+            # ----------------------------------------------------
+            with gr.Column(visible=True) as ms_page_0:
+                gr.Markdown(
+                    "Paste an email, notice or message below. "
+                    "When you click **Summarize**, MindSort categorizes it, "
+                    "detects useful task information and asks Groq to summarize "
+                    "that selected message."
                 )
-                personal_category = gr.Dropdown(
-                    TASK_CATEGORIES,
-                    value="Hackathon",
+
+                message = gr.Textbox(
+                    label="Paste your text here",
+                    placeholder="Paste the full email or message...",
+                    lines=8,
+                    max_lines=15,
+                    max_length=MAX_MESSAGE_LENGTH,
+                )
+
+                summarize_button = gr.Button(
+                    "Summarize selected message",
+                    variant="primary",
+                )
+
+                summarize_output = gr.Markdown()
+
+                summarize_button.click(
+                    organize_message,
+                    inputs=message,
+                    outputs=summarize_output,
+                )
+
+            # ----------------------------------------------------
+            # TASKS
+            # ----------------------------------------------------
+            with gr.Column(visible=False) as ms_page_1:
+                gr.Markdown("## Personal task manager")
+                gr.Markdown(
+                    "Add any task yourself, choose its category and deadline, "
+                    "then mark it Pending, Completed or Delayed. MindSort creates "
+                    "in-app reminders 3 days before the deadline, on the due date, "
+                    "and after it becomes overdue."
+                )
+
+                with gr.Row():
+                    personal_title = gr.Textbox(
+                        label="Task title",
+                        placeholder="Example: Register for the AI hackathon",
+                        scale=2,
+                    )
+                    personal_category = gr.Dropdown(
+                        TASK_CATEGORIES,
+                        value="Hackathon",
+                        label="Category",
+                    )
+
+                personal_description = gr.Textbox(
+                    label="Description / notes (optional)",
+                    lines=2,
+                    max_lines=4,
+                )
+
+                with gr.Row():
+                    personal_priority = gr.Dropdown(
+                        TASK_PRIORITIES,
+                        value="Medium",
+                        label="Priority",
+                    )
+                    personal_due = gr.DateTime(
+                        include_time=False,
+                        type="string",
+                        label="Deadline (optional)",
+                    )
+
+                add_task_button = gr.Button("＋ Add Task", variant="primary")
+                add_task_output = gr.Markdown()
+                add_task_button.click(
+                    add_personal_task,
+                    inputs=[
+                        personal_title, personal_description, personal_category,
+                        personal_priority, personal_due,
+                    ],
+                    outputs=add_task_output,
+                )
+
+                gr.Markdown("---")
+                with gr.Row():
+                    refresh_personal_tasks = gr.Button("Refresh My Tasks")
+                    refresh_notifications = gr.Button("Refresh Notifications")
+
+                personal_tasks_output = gr.Markdown()
+                refresh_personal_tasks.click(
+                    render_personal_tasks,
+                    outputs=personal_tasks_output,
+                )
+
+                gr.Markdown("### Update a task")
+                with gr.Row():
+                    update_task_id = gr.Number(label="Task ID", precision=0)
+                    update_task_status = gr.Dropdown(
+                        TASK_STATUSES,
+                        value="Completed",
+                        label="New status",
+                    )
+                    update_status_button = gr.Button("Update Status")
+                update_status_output = gr.Markdown()
+                update_status_button.click(
+                    update_personal_task_status,
+                    inputs=[update_task_id, update_task_status],
+                    outputs=update_status_output,
+                )
+
+                with gr.Row():
+                    deadline_task_id = gr.Number(label="Task ID to reschedule", precision=0)
+                    new_task_deadline = gr.DateTime(
+                        include_time=False,
+                        type="string",
+                        label="New deadline",
+                    )
+                    update_deadline_button = gr.Button("Update Deadline")
+                update_deadline_output = gr.Markdown()
+                update_deadline_button.click(
+                    update_personal_task_deadline,
+                    inputs=[deadline_task_id, new_task_deadline],
+                    outputs=update_deadline_output,
+                )
+
+                gr.Markdown("---")
+                gr.Markdown("## In-app notifications")
+                notifications_output = gr.Markdown()
+                refresh_notifications.click(
+                    render_notifications,
+                    outputs=notifications_output,
+                )
+                with gr.Row():
+                    mark_read_button = gr.Button("Mark All Notifications Read")
+                    refresh_both_button = gr.Button("Refresh Tasks + Notifications")
+                mark_read_output = gr.Markdown()
+                mark_read_button.click(
+                    mark_notifications_read,
+                    outputs=mark_read_output,
+                )
+                refresh_both_button.click(
+                    render_personal_tasks,
+                    outputs=personal_tasks_output,
+                )
+                refresh_both_button.click(
+                    render_notifications,
+                    outputs=notifications_output,
+                )
+
+                gr.Markdown("---")
+                gr.Markdown("## Tasks detected from your emails")
+                email_task_button = gr.Button("Refresh Email Tasks")
+                email_task_output = gr.Textbox(lines=10, label="Email-detected tasks")
+                email_task_button.click(
+                    get_reminders,
+                    outputs=email_task_output,
+                )
+                with gr.Row():
+                    email_task_id = gr.Number(label="Email task ID", precision=0)
+                    email_complete_button = gr.Button("Mark Email Task Completed")
+                email_complete_output = gr.Markdown()
+                email_complete_button.click(
+                    complete_task,
+                    inputs=email_task_id,
+                    outputs=email_complete_output,
+                )
+
+            # ----------------------------------------------------
+            # SEARCH
+            # ----------------------------------------------------
+            with gr.Column(visible=False) as ms_page_2:
+                keyword = gr.Textbox(label="Search keyword")
+
+                category = gr.Dropdown(
+                    [
+                        "All",
+                        "Study",
+                        "Hackathon",
+                        "Events",
+                        "Work",
+                        "Home",
+                    ],
+                    value="All",
                     label="Category",
                 )
 
-            personal_description = gr.Textbox(
-                label="Description / notes (optional)",
-                lines=2,
-                max_lines=4,
-            )
-
-            with gr.Row():
-                personal_priority = gr.Dropdown(
-                    TASK_PRIORITIES,
-                    value="Medium",
+                priority = gr.Dropdown(
+                    ["All", "High", "Medium", "Low", "Normal"],
+                    value="All",
                     label="Priority",
                 )
-                personal_due = gr.DateTime(
-                    include_time=False,
-                    type="string",
-                    label="Deadline (optional)",
+
+                search_button = gr.Button("Search")
+                search_output = gr.HTML()
+
+                search_button.click(
+                    advanced_search,
+                    inputs=[keyword, category, priority],
+                    outputs=search_output,
                 )
 
-            add_task_button = gr.Button("＋ Add Task", variant="primary")
-            add_task_output = gr.Markdown()
-            add_task_button.click(
-                add_personal_task,
-                inputs=[
-                    personal_title, personal_description, personal_category,
-                    personal_priority, personal_due,
-                ],
-                outputs=add_task_output,
-            )
+            # ----------------------------------------------------
+            # DASHBOARD
+            # ----------------------------------------------------
+            with gr.Column(visible=False) as ms_page_3:
+                dashboard_button = gr.Button("Refresh Dashboard")
+                dashboard_output = gr.HTML()
 
-            gr.Markdown("---")
-            with gr.Row():
-                refresh_personal_tasks = gr.Button("Refresh My Tasks")
-                refresh_notifications = gr.Button("Refresh Notifications")
-
-            personal_tasks_output = gr.Markdown()
-            refresh_personal_tasks.click(
-                render_personal_tasks,
-                outputs=personal_tasks_output,
-            )
-
-            gr.Markdown("### Update a task")
-            with gr.Row():
-                update_task_id = gr.Number(label="Task ID", precision=0)
-                update_task_status = gr.Dropdown(
-                    TASK_STATUSES,
-                    value="Completed",
-                    label="New status",
+                dashboard_button.click(
+                    dashboard,
+                    outputs=dashboard_output,
                 )
-                update_status_button = gr.Button("Update Status")
-            update_status_output = gr.Markdown()
-            update_status_button.click(
-                update_personal_task_status,
-                inputs=[update_task_id, update_task_status],
-                outputs=update_status_output,
-            )
 
-            with gr.Row():
-                deadline_task_id = gr.Number(label="Task ID to reschedule", precision=0)
-                new_task_deadline = gr.DateTime(
-                    include_time=False,
-                    type="string",
-                    label="New deadline",
+                gr.Markdown("## 🔔 Notifications")
+                dashboard_notifications_output = gr.Markdown()
+                dashboard_notifications_button = gr.Button("Refresh Notifications")
+                dashboard_notifications_button.click(
+                    render_notifications,
+                    outputs=dashboard_notifications_output,
                 )
-                update_deadline_button = gr.Button("Update Deadline")
-            update_deadline_output = gr.Markdown()
-            update_deadline_button.click(
-                update_personal_task_deadline,
-                inputs=[deadline_task_id, new_task_deadline],
-                outputs=update_deadline_output,
-            )
+                dashboard_mark_read_button = gr.Button("Mark Notifications Read")
+                dashboard_mark_read_output = gr.Markdown()
+                dashboard_mark_read_button.click(
+                    mark_notifications_read,
+                    outputs=dashboard_mark_read_output,
+                )
 
-            gr.Markdown("---")
-            gr.Markdown("## In-app notifications")
-            notifications_output = gr.Markdown()
-            refresh_notifications.click(
-                render_notifications,
-                outputs=notifications_output,
-            )
-            with gr.Row():
-                mark_read_button = gr.Button("Mark All Notifications Read")
-                refresh_both_button = gr.Button("Refresh Tasks + Notifications")
-            mark_read_output = gr.Markdown()
-            mark_read_button.click(
-                mark_notifications_read,
-                outputs=mark_read_output,
-            )
-            refresh_both_button.click(
-                render_personal_tasks,
-                outputs=personal_tasks_output,
-            )
-            refresh_both_button.click(
-                render_notifications,
-                outputs=notifications_output,
-            )
+            # ----------------------------------------------------
+            # EXPORT
+            # ----------------------------------------------------
+            with gr.Column(visible=False) as ms_page_4:
+                export_button = gr.Button("Export CSV")
+                export_output = gr.File()
 
-            gr.Markdown("---")
-            gr.Markdown("## Tasks detected from your emails")
-            email_task_button = gr.Button("Refresh Email Tasks")
-            email_task_output = gr.Textbox(lines=10, label="Email-detected tasks")
-            email_task_button.click(
-                get_reminders,
-                outputs=email_task_output,
-            )
-            with gr.Row():
-                email_task_id = gr.Number(label="Email task ID", precision=0)
-                email_complete_button = gr.Button("Mark Email Task Completed")
-            email_complete_output = gr.Markdown()
-            email_complete_button.click(
-                complete_task,
-                inputs=email_task_id,
-                outputs=email_complete_output,
-            )
+                export_button.click(
+                    export_messages,
+                    outputs=export_output,
+                )
 
-        # ----------------------------------------------------
-        # SEARCH
-        # ----------------------------------------------------
-        with gr.Tab("🔍 Search"):
-            keyword = gr.Textbox(label="Search keyword")
-
-            category = gr.Dropdown(
-                [
-                    "All",
-                    "Study",
-                    "Hackathon",
-                    "Events",
-                    "Work",
-                    "Home",
-                ],
-                value="All",
-                label="Category",
-            )
-
-            priority = gr.Dropdown(
-                ["All", "High", "Medium", "Low", "Normal"],
-                value="All",
-                label="Priority",
-            )
-
-            search_button = gr.Button("Search")
-            search_output = gr.HTML()
-
-            search_button.click(
-                advanced_search,
-                inputs=[keyword, category, priority],
-                outputs=search_output,
-            )
-
-        # ----------------------------------------------------
-        # DASHBOARD
-        # ----------------------------------------------------
-        with gr.Tab("📊 Dashboard"):
-            dashboard_button = gr.Button("Refresh Dashboard")
-            dashboard_output = gr.HTML()
-
-            dashboard_button.click(
-                dashboard,
-                outputs=dashboard_output,
-            )
-
-            gr.Markdown("## 🔔 Notifications")
-            dashboard_notifications_output = gr.Markdown()
-            dashboard_notifications_button = gr.Button("Refresh Notifications")
-            dashboard_notifications_button.click(
-                render_notifications,
-                outputs=dashboard_notifications_output,
-            )
-            dashboard_mark_read_button = gr.Button("Mark Notifications Read")
-            dashboard_mark_read_output = gr.Markdown()
-            dashboard_mark_read_button.click(
-                mark_notifications_read,
-                outputs=dashboard_mark_read_output,
-            )
-
-        # ----------------------------------------------------
-        # EXPORT
-        # ----------------------------------------------------
-        with gr.Tab("📥 Export"):
-            export_button = gr.Button("Export CSV")
-            export_output = gr.File()
-
-            export_button.click(
-                export_messages,
-                outputs=export_output,
-            )
-
-        # ----------------------------------------------------
-        # GMAIL
-        # ----------------------------------------------------
-        with gr.Tab("🔗 Connections"):
-            gr.Markdown("""
+            # ----------------------------------------------------
+            # GMAIL
+            # ----------------------------------------------------
+            with gr.Column(visible=False) as ms_page_5:
+                gr.Markdown("""
 ## Connect your email accounts
 
 Connect up to two accounts. MindSort reads recent inbox messages,
@@ -2824,133 +2852,133 @@ categorizes them, and detects tasks, priority and deadlines.
 or modify your Gmail messages. Importing does not run summarization.
 """)
 
-            gmail_account = gr.Radio(
-                list(GMAIL_SLOTS),
-                value="Gmail account 1",
-                label="Choose which account to connect",
-            )
+                gmail_account = gr.Radio(
+                    list(GMAIL_SLOTS),
+                    value="Gmail account 1",
+                    label="Choose which account to connect",
+                )
 
-            connect_gmail_button = gr.Button(
-                "Connect selected Gmail account",
-                variant="primary",
-            )
-            gmail_connect_output = gr.Markdown()
+                connect_gmail_button = gr.Button(
+                    "Connect selected Gmail account",
+                    variant="primary",
+                )
+                gmail_connect_output = gr.Markdown()
 
-            connect_gmail_button.click(
-                start_gmail_connection,
-                inputs=gmail_account,
-                outputs=gmail_connect_output,
-            )
+                connect_gmail_button.click(
+                    start_gmail_connection,
+                    inputs=gmail_account,
+                    outputs=gmail_connect_output,
+                )
 
-            status_button = gr.Button("Refresh connection status")
-            gmail_status_output = gr.Markdown()
+                status_button = gr.Button("Refresh connection status")
+                gmail_status_output = gr.Markdown()
 
-            status_button.click(
-                gmail_connection_status,
-                outputs=gmail_status_output,
-            )
+                status_button.click(
+                    gmail_connection_status,
+                    outputs=gmail_status_output,
+                )
 
-            gr.Markdown("---\n## Organize inbox messages")
+                gr.Markdown("---\n## Organize inbox messages")
 
-            fetch_account = gr.Dropdown(
-                list(GMAIL_SLOTS),
-                value="Gmail account 1",
-                label="Select connected inbox",
-            )
+                fetch_account = gr.Dropdown(
+                    list(GMAIL_SLOTS),
+                    value="Gmail account 1",
+                    label="Select connected inbox",
+                )
 
-            email_count = gr.Slider(
-                minimum=1,
-                maximum=100,
-                value=25,
-                step=1,
-                label="Number of recent inbox messages to process",
-            )
+                email_count = gr.Slider(
+                    minimum=1,
+                    maximum=100,
+                    value=25,
+                    step=1,
+                    label="Number of recent inbox messages to process",
+                )
 
-            fetch_button = gr.Button(
-                "Fetch and organize inbox",
-                variant="primary",
-            )
-            fetch_output = gr.Markdown()
+                fetch_button = gr.Button(
+                    "Fetch and organize inbox",
+                    variant="primary",
+                )
+                fetch_output = gr.Markdown()
 
-            fetch_button.click(
-                fetch_and_organize_gmail,
-                inputs=[fetch_account, email_count],
-                outputs=fetch_output,
-            )
+                fetch_button.click(
+                    fetch_and_organize_gmail,
+                    inputs=[fetch_account, email_count],
+                    outputs=fetch_output,
+                )
 
-        # ----------------------------------------------------
-        # FOLDERS
-        # ----------------------------------------------------
-        with gr.Tab("✉️ Mail"):
-            gr.Markdown(
-                "Pick an account, then choose a folder to open its emails. "
-                "Touch an email subject to open that message in Gmail."
-            )
+            # ----------------------------------------------------
+            # FOLDERS
+            # ----------------------------------------------------
+            with gr.Column(visible=False) as ms_page_6:
+                gr.Markdown(
+                    "Pick an account, then choose a folder to open its emails. "
+                    "Touch an email subject to open that message in Gmail."
+                )
 
-            with gr.Row():
-                fc_account = gr.Dropdown(
+                with gr.Row():
+                    fc_account = gr.Dropdown(
+                        choices=[],
+                        label="Gmail account",
+                    )
+                    fc_refresh = gr.Button("Refresh folders")
+
+                fc_folders = gr.Radio(
                     choices=[],
-                    label="Gmail account",
-                )
-                fc_refresh = gr.Button("Refresh folders")
-
-            fc_folders = gr.Radio(
-                choices=[],
-                label="Folders",
-            )
-
-            with gr.Row():
-                fc_keyword = gr.Textbox(label="Search keyword")
-                fc_sort = gr.Dropdown(
-                    folders.SORT_OPTIONS,
-                    value=folders.SORT_OPTIONS[0],
-                    label="Sort by",
+                    label="Folders",
                 )
 
-            fc_cards = gr.HTML()
+                with gr.Row():
+                    fc_keyword = gr.Textbox(label="Search keyword")
+                    fc_sort = gr.Dropdown(
+                        folders.SORT_OPTIONS,
+                        value=folders.SORT_OPTIONS[0],
+                        label="Sort by",
+                    )
 
-            fc_refresh.click(
-                folders_refresh,
-                inputs=fc_account,
-                outputs=[fc_account, fc_folders, fc_cards],
-            )
+                fc_cards = gr.HTML()
 
-            fc_account.change(
-                folders_change_account,
-                inputs=fc_account,
-                outputs=[fc_folders, fc_cards],
-            )
+                fc_refresh.click(
+                    folders_refresh,
+                    inputs=fc_account,
+                    outputs=[fc_account, fc_folders, fc_cards],
+                )
 
-            folder_show_inputs = [
-                fc_account,
-                fc_folders,
-                fc_keyword,
-                fc_sort,
-            ]
+                fc_account.change(
+                    folders_change_account,
+                    inputs=fc_account,
+                    outputs=[fc_folders, fc_cards],
+                )
 
-            fc_folders.change(
-                folders_show,
-                inputs=folder_show_inputs,
-                outputs=fc_cards,
-            )
+                folder_show_inputs = [
+                    fc_account,
+                    fc_folders,
+                    fc_keyword,
+                    fc_sort,
+                ]
 
-            fc_keyword.submit(
-                folders_show,
-                inputs=folder_show_inputs,
-                outputs=fc_cards,
-            )
+                fc_folders.change(
+                    folders_show,
+                    inputs=folder_show_inputs,
+                    outputs=fc_cards,
+                )
 
-            fc_sort.change(
-                folders_show,
-                inputs=folder_show_inputs,
-                outputs=fc_cards,
-            )
+                fc_keyword.submit(
+                    folders_show,
+                    inputs=folder_show_inputs,
+                    outputs=fc_cards,
+                )
 
-        # ----------------------------------------------------
-        # PERSONAL TRAINING CENTER
-        # ----------------------------------------------------
-        with gr.Tab("🧠 Training Center"):
-            gr.Markdown("""
+                fc_sort.change(
+                    folders_show,
+                    inputs=folder_show_inputs,
+                    outputs=fc_cards,
+                )
+
+            # ----------------------------------------------------
+            # PERSONAL TRAINING CENTER
+            # ----------------------------------------------------
+            with gr.Column(visible=False) as ms_page_7:
+                gr.Markdown("""
 ## Teach MindSort AI your preferences
 
 Select an imported email, choose the correct folder, and save your correction.
@@ -2958,102 +2986,119 @@ Select an imported email, choose the correct folder, and save your correction.
 Your training examples are private to your account.
 """)
 
-            training_refresh_button = gr.Button("Refresh My Emails")
+                training_refresh_button = gr.Button("Refresh My Emails")
 
-            training_email = gr.Dropdown(
-                choices=[],
-                label="Choose an email to correct",
+                training_email = gr.Dropdown(
+                    choices=[],
+                    label="Choose an email to correct",
+                )
+
+                training_details = gr.Markdown(
+                    "Refresh your emails to begin."
+                )
+
+                training_email.change(
+                    training_select_card,
+                    inputs=training_email,
+                    outputs=training_details,
+                )
+
+                training_folder = gr.Dropdown(
+                    choices=list(folders.FOLDER_RULES.keys()) + ["Uncategorized"],
+                    value="Hackathon",
+                    label="Correct folder",
+                )
+
+                training_correct_button = gr.Button(
+                    "Save Correction and Learn",
+                    variant="primary",
+                )
+
+                training_result = gr.Markdown()
+
+                training_correct_button.click(
+                    training_save_correction,
+                    inputs=[training_email, training_folder],
+                    outputs=training_result,
+                )
+
+                gr.Markdown("---")
+                gr.Markdown("## Reclassify older emails")
+
+                training_reclassify_button = gr.Button(
+                    "Reclassify My Existing Emails"
+                )
+                training_reclassify_result = gr.Markdown()
+
+                training_reclassify_button.click(
+                    training_reclassify,
+                    outputs=training_reclassify_result,
+                )
+
+                gr.Markdown("---")
+                gr.Markdown("## My personal learning examples")
+
+                training_summary_output = gr.Markdown()
+                training_summary_button = gr.Button(
+                    "Refresh Learning Summary"
+                )
+
+                training_summary_button.click(
+                    training_update_summary,
+                    outputs=training_summary_output,
+                )
+
+                training_refresh_button.click(
+                    training_refresh,
+                    outputs=[
+                        training_email,
+                        training_details,
+                        training_summary_output,
+                    ],
+                )
+
+            # ----------------------------------------------------
+            # TESTING
+            # ----------------------------------------------------
+            with gr.Column(visible=False) as ms_page_8:
+                test_button = gr.Button("Run Tests")
+                test_output = gr.Textbox(lines=8)
+
+                test_button.click(
+                    run_tests,
+                    outputs=test_output,
+                )
+
+            # ----------------------------------------------------
+            # DEPLOYMENT
+            # ----------------------------------------------------
+            with gr.Column(visible=False) as ms_page_9:
+                deployment_button = gr.Button(
+                    "View Deployment Checklist"
+                )
+                deployment_output = gr.Markdown()
+
+                deployment_button.click(
+                    deployment_information,
+                    outputs=deployment_output,
+                )
+
+
+    # Sidebar navigation: show one page, highlight its button.
+    ms_pages = [ms_page_0, ms_page_1, ms_page_2, ms_page_3, ms_page_4, ms_page_5, ms_page_6, ms_page_7, ms_page_8, ms_page_9]
+
+    def _ms_make_nav(selected):
+        def _go():
+            return (
+                [gr.update(visible=(i == selected)) for i in range(len(ms_pages))]
+                + [gr.update(variant=("primary" if i == selected else "secondary"))
+                   for i in range(len(ms_pages))]
             )
+        return _go
 
-            training_details = gr.Markdown(
-                "Refresh your emails to begin."
-            )
-
-            training_email.change(
-                training_select_card,
-                inputs=training_email,
-                outputs=training_details,
-            )
-
-            training_folder = gr.Dropdown(
-                choices=list(folders.FOLDER_RULES.keys()) + ["Uncategorized"],
-                value="Hackathon",
-                label="Correct folder",
-            )
-
-            training_correct_button = gr.Button(
-                "Save Correction and Learn",
-                variant="primary",
-            )
-
-            training_result = gr.Markdown()
-
-            training_correct_button.click(
-                training_save_correction,
-                inputs=[training_email, training_folder],
-                outputs=training_result,
-            )
-
-            gr.Markdown("---")
-            gr.Markdown("## Reclassify older emails")
-
-            training_reclassify_button = gr.Button(
-                "Reclassify My Existing Emails"
-            )
-            training_reclassify_result = gr.Markdown()
-
-            training_reclassify_button.click(
-                training_reclassify,
-                outputs=training_reclassify_result,
-            )
-
-            gr.Markdown("---")
-            gr.Markdown("## My personal learning examples")
-
-            training_summary_output = gr.Markdown()
-            training_summary_button = gr.Button(
-                "Refresh Learning Summary"
-            )
-
-            training_summary_button.click(
-                training_update_summary,
-                outputs=training_summary_output,
-            )
-
-            training_refresh_button.click(
-                training_refresh,
-                outputs=[
-                    training_email,
-                    training_details,
-                    training_summary_output,
-                ],
-            )
-
-        # ----------------------------------------------------
-        # TESTING
-        # ----------------------------------------------------
-        with gr.Tab("🧪 Testing"):
-            test_button = gr.Button("Run Tests")
-            test_output = gr.Textbox(lines=8)
-
-            test_button.click(
-                run_tests,
-                outputs=test_output,
-            )
-
-        # ----------------------------------------------------
-        # DEPLOYMENT
-        # ----------------------------------------------------
-        with gr.Tab("🚀 Deployment"):
-            deployment_button = gr.Button(
-                "View Deployment Checklist"
-            )
-            deployment_output = gr.Markdown()
-
-            deployment_button.click(
-                deployment_information,
-                outputs=deployment_output,
-            )
+    for _i, _btn in enumerate(ms_nav_buttons):
+        _btn.click(_ms_make_nav(_i), inputs=None,
+                   outputs=ms_pages + ms_nav_buttons)
 
     gr.Markdown("""
 ---
