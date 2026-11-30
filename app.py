@@ -22,6 +22,7 @@
 # ============================================================
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -41,6 +42,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from groq import Groq
 from google_auth_oauthlib.flow import Flow
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from cryptography.fernet import Fernet
 from googleapiclient.discovery import build
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.naive_bayes import MultinomialNB
@@ -176,6 +180,18 @@ def setup_database():
             ON task_notifications(user_id, is_read, created_at DESC)
         """)
 
+        # Persistent per-user Gmail OAuth connection metadata and encrypted tokens.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS gmail_connections (
+                user_id BIGINT NOT NULL,
+                account_slot TEXT NOT NULL,
+                email TEXT NOT NULL DEFAULT '',
+                encrypted_credentials BYTEA NOT NULL,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, account_slot)
+            )
+        """)
+
         conn.commit()
 
     finally:
@@ -213,6 +229,66 @@ def current_user_id(request):
         starlette_request = getattr(request, "request", request)
         return auth.session_user_id(starlette_request)
     except Exception:
+        return None
+
+
+def _gmail_token_cipher():
+    secret = os.environ.get("MINDSORT_SECRET_KEY", "")
+    if not secret:
+        raise RuntimeError("MINDSORT_SECRET_KEY is required to persist Gmail OAuth credentials securely.")
+    key = base64.urlsafe_b64encode(hashlib.sha256(secret.encode("utf-8")).digest())
+    return Fernet(key)
+
+
+def save_gmail_credentials(user_id, account_slot, email, credentials):
+    """Persist OAuth credentials encrypted at rest and scoped to the logged-in user."""
+    encrypted = _gmail_token_cipher().encrypt(credentials.to_json().encode("utf-8"))
+    conn = connect_db()
+    try:
+        conn.execute(
+            "INSERT INTO gmail_connections (user_id, account_slot, email, encrypted_credentials, updated_at) "
+            "VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP) "
+            "ON CONFLICT (user_id, account_slot) DO UPDATE SET "
+            "email = EXCLUDED.email, encrypted_credentials = EXCLUDED.encrypted_credentials, "
+            "updated_at = CURRENT_TIMESTAMP",
+            (user_id, account_slot, email, encrypted),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def load_gmail_connection(user_id, account_slot):
+    """Restore a saved Gmail connection into memory, refreshing if required."""
+    key = (user_id, account_slot)
+    cached = gmail_connections.get(key)
+    if cached and cached.get("credentials") and cached["credentials"].valid:
+        return cached
+    conn = connect_db()
+    try:
+        row = conn.execute(
+            "SELECT email, encrypted_credentials FROM gmail_connections "
+            "WHERE user_id = %s AND account_slot = %s",
+            (user_id, account_slot),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    email, encrypted = row["email"], row["encrypted_credentials"]
+    try:
+        raw = _gmail_token_cipher().decrypt(bytes(encrypted)).decode("utf-8")
+        info = json.loads(raw)
+        credentials = Credentials.from_authorized_user_info(info, scopes=GMAIL_SCOPES)
+        if credentials.expired and credentials.refresh_token:
+            credentials.refresh(GoogleAuthRequest())
+            save_gmail_credentials(user_id, account_slot, email, credentials)
+        if not credentials.valid:
+            return None
+        gmail_connections[key] = {"credentials": credentials, "email": email}
+        return gmail_connections[key]
+    except Exception as restore_error:
+        print("GMAIL CREDENTIAL RESTORE ERROR:", repr(restore_error), flush=True)
         return None
 
 
@@ -1162,7 +1238,14 @@ def dashboard(request: gr.Request):
         if str(category_name).lower() not in {"uncategorized", "unknown"}
     )
     coverage = round((organized_count / total) * 100) if total else 0
-    pending_count = personal_pending + len(email_tasks)
+    pending_count = personal_pending
+    primary_gmail = load_gmail_connection(user_id, GMAIL_SLOTS[0])
+    gmail_home_status = (
+        f"<span class='ms-d-gmail-status connected'>● Gmail connected · {escape(primary_gmail['email'])}</span>"
+        if primary_gmail else
+        "<span class='ms-d-gmail-status disconnected'>● Gmail not connected</span>"
+    )
+    gmail_action_label = "Gmail Connected" if primary_gmail else "Connect Gmail"
 
     folder_order = ["Study", "Hackathon", "Work", "Events", "Home"]
     folder_icons = {"Study": "📘", "Hackathon": "💌", "Work": "💼", "Events": "📅", "Home": "🏠"}
@@ -1181,7 +1264,7 @@ def dashboard(request: gr.Request):
         f"<div class='ms-d-prow'><span class='ms-d-dot {css}'></span><span>{label}</span>"
         f"<b>{int(priority_counts.get(label, 0))}</b></div>"
         for label, css in priority_order
-    ) if priority_counts else "<div class='ms-d-empty'>No priority data yet.</div>"
+    ) if total else "<div class='ms-d-empty'>No inbox messages yet. Connect Gmail to see priority insights.</div>"
 
     badge = f"<span class='ms-d-badge'>{unread}</span>" if unread else ""
 
@@ -1190,6 +1273,7 @@ def dashboard(request: gr.Request):
     <div class="ms-d-title">
       <h1>Welcome back, {username}! <span class="wave">👋</span></h1>
       <p>Let's get organized and stay productive today.</p>
+      {gmail_home_status}
       <i class="ms-d-line"></i>
     </div>
     <div class="ms-d-tools">
@@ -1212,14 +1296,14 @@ def dashboard(request: gr.Request):
       <section class="ms-d-panel">
         <h3><span class="bolt">⚡</span> Quick Actions</h3>
         <div class="ms-d-actions">
-          <button onclick="document.querySelectorAll('button.ms-nav-btn')[5]?.click()"><span>📧</span>Connect Gmail</button>
+          <button onclick="document.querySelectorAll('button.ms-nav-btn')[5]?.click()"><span>📧</span>{gmail_action_label}</button>
           <button onclick="document.querySelectorAll('button.ms-nav-btn')[1]?.click()"><span>➕</span>Add Task</button>
           <button onclick="document.querySelectorAll('button.ms-nav-btn')[7]?.click()"><span>🎓</span>Training Center</button>
           <button onclick="document.querySelectorAll('button.ms-nav-btn')[1]?.click()"><span>🔔</span>View Reminders</button>
         </div>
       </section>
       <section class="ms-d-panel">
-        <h3>Priority Overview <small>INBOX INSIGHTS</small></h3>
+        <h3>Inbox Priority Overview <small>INBOX INSIGHTS</small></h3>
         <div class="ms-d-prio">{priority_rows}</div>
       </section>
     </div>
@@ -1379,6 +1463,10 @@ def gmail_oauth_callback(request: Request):
             "email": gmail_address,
         }
 
+        save_gmail_credentials(
+            pending["user_id"], pending["account_slot"], gmail_address, credentials
+        )
+
         safe_slot = escape(pending["account_slot"])
         safe_email = escape(gmail_address)
 
@@ -1409,7 +1497,7 @@ def gmail_connection_status(request: gr.Request):
     lines = ["## Gmail connections"]
 
     for slot in GMAIL_SLOTS:
-        connection = gmail_connections.get((user_id, slot))
+        connection = load_gmail_connection(user_id, slot)
 
         if connection:
             lines.append(
@@ -1419,8 +1507,8 @@ def gmail_connection_status(request: gr.Request):
             lines.append(f"- **{slot}:** Not connected")
 
     lines.append(
-        "\nConnections are held in memory for this running server. "
-        "If Render restarts or redeploys, connect Gmail again."
+        "\nConnections are saved securely to your account and restored when you log in. "
+        "If Google revokes access or the token expires, reconnect that account."
     )
 
     return "\n".join(lines)
@@ -1570,7 +1658,7 @@ def fetch_and_organize_gmail(
     if account_slot not in GMAIL_SLOTS:
         return "Please choose a valid Gmail account slot."
 
-    connection = gmail_connections.get((user_id, account_slot))
+    connection = load_gmail_connection(user_id, account_slot)
 
     if not connection:
         return (
@@ -2161,22 +2249,22 @@ MS_SCENE = _build_scene_url()
 CSS_TEMPLATE = r"""
 :root {
     color-scheme: dark !important;
-    --ms-text: #f4fbf6;
-    --ms-muted: #d3e8da;
-    --ms-glass: rgba(255,255,255,.12);
-    --ms-glass-2: rgba(255,255,255,.18);
-    --ms-border: rgba(255,255,255,.30);
-    --ms-green: #2fbf85;
-    --ms-deep: rgba(14,92,62,.60);
+    --ms-text: #ffffff;
+    --ms-muted: #d8e5e1;
+    --ms-glass: rgba(7,43,36,.72);
+    --ms-glass-2: rgba(9,55,46,.78);
+    --ms-border: rgba(222,255,245,.30);
+    --ms-green: #18d6a1;
+    --ms-deep: rgba(4,35,29,.88);
 }
 html, body {
-    background: #2f6f58 __SCENE__ center / cover no-repeat fixed !important;
+    background: #062c27 __SCENE__ center / cover no-repeat fixed !important;
     color: var(--ms-text) !important;
     min-height: 100%;
 }
 body::before {
     content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
-    background: linear-gradient(180deg, rgba(10,60,40,.22), rgba(10,60,40,.10) 40%, rgba(10,60,40,.30));
+    background: linear-gradient(180deg, rgba(2,24,20,.58), rgba(2,24,20,.48) 40%, rgba(2,24,20,.72));
 }
 .gradio-container {
     position: relative; z-index: 1;
@@ -2186,48 +2274,6 @@ body::before {
     font-family: "Inter", "Segoe UI", system-ui, sans-serif !important;
 }
 footer { display: none !important; }
-
-/* ---------- Text containment, contrast, and interaction states (layout unchanged) ----------
-.gradio-container, .gradio-container * { box-sizing: border-box !important; min-width: 0; }
-.gradio-container p, .gradio-container li, .gradio-container label, .gradio-container span,
-.gradio-container button, .gradio-container h1, .gradio-container h2, .gradio-container h3 {
-    overflow-wrap: break-word !important; word-break: normal !important; line-height: 1.4 !important;
-}
-.gradio-container button {
-    white-space: normal !important; text-align: center !important;
-    display: inline-flex !important; align-items: center !important; justify-content: center !important;
-    gap: 8px !important; padding: 10px 14px !important;
-    height: auto !important; min-height: 44px !important; overflow: visible !important;
-    transition: background .16s ease, border-color .16s ease, box-shadow .16s ease, transform .16s ease, filter .16s ease !important;
-}
-.gradio-container button:hover { filter: brightness(1.12) !important; }
-.gradio-container button:focus, .gradio-container button:focus-visible, .gradio-container button:active {
-    outline: 2px solid #ffffff !important; outline-offset: 2px !important;
-    filter: brightness(1.20) !important; transform: translateY(1px) !important;
-    box-shadow: 0 0 0 3px rgba(0,25,15,.55), 0 0 16px rgba(255,255,255,.32) !important;
-}
-/* Radio options: contrasting white marker and emerald selected surface */
-.gradio-container input[type="radio"] { accent-color: #ffffff !important; width: 18px !important; height: 18px !important; outline: 1px solid rgba(255,255,255,.75) !important; outline-offset: 1px !important; }
-.gradio-container label:has(input[type="radio"]) {
-    border-radius: 14px !important; padding: 10px 12px !important;
-    border: 1px solid rgba(255,255,255,.42) !important;
-    background: rgba(4,38,25,.72) !important; color: #ffffff !important;
-    transition: background .15s ease, border-color .15s ease, box-shadow .15s ease, transform .15s ease !important;
-}
-.gradio-container label:has(input[type="radio"]:checked) {
-    background: #087a4c !important; border: 2px solid #ffffff !important;
-    box-shadow: 0 0 0 3px rgba(0,35,20,.65), 0 0 18px rgba(255,255,255,.30) !important;
-    color: #ffffff !important; transform: translateY(-1px) !important;
-}
-.gradio-container label:has(input[type="radio"]:checked) span,
-.gradio-container label:has(input[type="radio"]:checked) p { color: #ffffff !important; font-weight: 800 !important; text-shadow: 0 1px 2px rgba(0,0,0,.6) !important; }
-.gradio-container label:has(input[type="radio"]):hover { border-color: #ffffff !important; background: rgba(18,130,82,.85) !important; }
-.gradio-container input[type="radio"]:checked { outline: 2px solid #ffffff !important; outline-offset: 2px !important; }
-#ms-sidebar button.ms-nav-btn.ms-nav-active { color: #ffffff !important; font-weight: 800 !important; outline: 2px solid #ffffff !important; outline-offset: 1px !important; background: linear-gradient(135deg,#16a66b,#087449) !important; box-shadow: 0 0 0 3px rgba(0,35,20,.6), 0 0 15px rgba(255,255,255,.2) !important; }
-#ms-sidebar button.ms-nav-btn:active, .ms-d-actions button:active { background: rgba(255,255,255,.38) !important; transform: scale(.975) !important; }
-.gradio-container .block label, .gradio-container .block label span { white-space: normal !important; overflow-wrap: break-word !important; }
-.gradio-container textarea { text-align: left !important; line-height: 1.55 !important; }
-.gradio-container button, .gradio-container button span, .gradio-container .icon-button { color: #ffffff !important; text-shadow: 0 1px 2px rgba(0,0,0,.48) !important; }
 
 /* ---------- Glass for every Gradio block ---------- */
 .gradio-container .block, .gradio-container .form, .gradio-container .panel {
@@ -2250,6 +2296,31 @@ footer { display: none !important; }
 .gradio-container input::placeholder, .gradio-container textarea::placeholder { color: rgba(231,246,237,.62) !important; }
 .gradio-container ul.options, .gradio-container .options { background: #14543c !important; color: #fff !important; }
 .gradio-container ul.options li:hover, .gradio-container ul.options li.active { background: rgba(47,191,133,.35) !important; }
+
+/* Force legible text and unmistakable active/selected states across components. */
+.gradio-container label, .gradio-container label span, .gradio-container .wrap, .gradio-container .container,
+.gradio-container .markdown, .gradio-container .md, .gradio-container .prose,
+.gradio-container [data-testid="dropdown"] *, .gradio-container [role="option"],
+.gradio-container [role="listbox"] *, .gradio-container [role="radio"] *,
+.gradio-container [role="checkbox"] *, .gradio-container [role="tab"] { color: #fff !important;
+}
+.gradio-container input::placeholder, .gradio-container textarea::placeholder { color: #c6d9d2 !important; opacity: 1 !important; }
+.gradio-container [role="radio"]:has(input:checked), .gradio-container label:has(input:checked),
+.gradio-container [role="checkbox"]:has(input:checked) {
+    background: rgba(24,214,161,.22) !important; border: 1px solid #18d6a1 !important;
+    box-shadow: inset 0 0 0 1px rgba(24,214,161,.24), 0 0 12px rgba(24,214,161,.12) !important;
+    border-radius: 12px !important;
+}
+.gradio-container input[type="radio"], .gradio-container input[type="checkbox"] {
+    accent-color: #18d6a1 !important;
+}
+.gradio-container button:focus-visible, .gradio-container input:focus-visible,
+.gradio-container textarea:focus-visible, .gradio-container select:focus-visible {
+    outline: 2px solid #18d6a1 !important; outline-offset: 2px !important;
+}
+.gradio-container .block, .gradio-container .form, .gradio-container .panel {
+    background-color: rgba(5,39,32,.76) !important;
+}
 .gradio-container button { border-radius: 14px !important; }
 .gradio-container button.primary, .gradio-container button.lg.primary {
     background: linear-gradient(135deg, #34c78c, #1b8a5f) !important; color: #fff !important; border: 0 !important;
@@ -2308,6 +2379,9 @@ footer { display: none !important; }
 .ms-d-title h1 { margin: 0; font-size: clamp(26px, 4vw, 42px); font-weight: 800; letter-spacing: -.03em; color: #fff; text-shadow: 0 2px 14px rgba(8,50,34,.35); }
 .ms-d-title p { margin: 8px 0 10px; font-size: clamp(14px, 2vw, 20px); color: #eaf8ef; }
 .ms-d-line { display: block; width: 52px; height: 4px; border-radius: 4px; background: #3ddc97; }
+ .ms-d-gmail-status { display: inline-block; margin: 2px 0 12px; padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid rgba(255,255,255,.28); }
+.ms-d-gmail-status.connected { background: rgba(24,214,161,.18); color: #ffffff; border-color: rgba(24,214,161,.70); }
+.ms-d-gmail-status.disconnected { background: rgba(255,255,255,.10); color: #ffffff; }
 .ms-d-tools { display: flex; align-items: center; gap: 14px; }
 .ms-d-search { display: flex; align-items: center; gap: 10px; min-width: 280px; padding: 12px 18px; border-radius: 999px; background: rgba(255,255,255,.22); border: 1px solid rgba(255,255,255,.38); backdrop-filter: blur(14px); }
 .ms-d-search input { background: transparent !important; border: 0 !important; outline: 0 !important; color: #fff !important; width: 100%; font-size: 14px; padding: 0 !important; }
@@ -2410,25 +2484,25 @@ CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE)
 # Gradio 6: theme and CSS are supplied when the Blocks app is mounted.
 _GLASS = {
     "body_background_fill": "transparent",
-    "body_text_color": "#f4fbf6",
-    "body_text_color_subdued": "#d3e8da",
-    "background_fill_primary": "rgba(255,255,255,0.10)",
-    "background_fill_secondary": "rgba(255,255,255,0.08)",
-    "block_background_fill": "rgba(255,255,255,0.12)",
+    "body_text_color": "#ffffff",
+    "body_text_color_subdued": "#d8e5e1",
+    "background_fill_primary": "rgba(5,39,32,0.76)",
+    "background_fill_secondary": "rgba(7,43,36,0.72)",
+    "block_background_fill": "rgba(7,43,36,0.76)",
     "block_border_color": "rgba(255,255,255,0.30)",
     "block_label_background_fill": "rgba(255,255,255,0.14)",
-    "block_label_text_color": "#e9f6ee",
+    "block_label_text_color": "#ffffff",
     "block_title_text_color": "#f4fbf6",
-    "input_background_fill": "rgba(8,44,30,0.42)",
+    "input_background_fill": "rgba(3,30,25,0.88)",
     "input_border_color": "rgba(255,255,255,0.28)",
-    "input_placeholder_color": "rgba(231,246,237,0.62)",
-    "button_primary_background_fill": "linear-gradient(135deg,#34c78c,#1b8a5f)",
-    "button_primary_background_fill_hover": "linear-gradient(135deg,#3ddc97,#20a06f)",
+    "input_placeholder_color": "#c6d9d2",
+    "button_primary_background_fill": "linear-gradient(135deg,#18d6a1,#087a59)",
+    "button_primary_background_fill_hover": "linear-gradient(135deg,#28e9b3,#0b966c)",
     "button_primary_text_color": "#ffffff",
     "button_secondary_background_fill": "rgba(255,255,255,0.16)",
     "button_secondary_text_color": "#ffffff",
     "border_color_primary": "rgba(255,255,255,0.28)",
-    "color_accent_soft": "rgba(47,191,133,0.25)",
+    "color_accent_soft": "rgba(24,214,161,0.25)",
 }
 _GLASS.update({k + "_dark": v for k, v in list(_GLASS.items())})
 
