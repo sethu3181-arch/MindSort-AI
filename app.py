@@ -27,7 +27,9 @@ import os
 import re
 import secrets
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
 from html import escape
@@ -452,6 +454,15 @@ def _user_correction_match(subject, body, user_id):
     return best_folder
 
 
+# Folder decisions computed in parallel during a Gmail import. They live in
+# thread-local storage, so they are only visible to the import that made them.
+_precomputed = threading.local()
+
+
+def _folder_cache_key(subject, body):
+    return ((subject or "").strip(), (body or "").strip()[:3000])
+
+
 def classify_email_folder_with_groq(
     subject, body, user_id=None, examples=None, sender=""
 ):
@@ -459,6 +470,13 @@ def classify_email_folder_with_groq(
     subject = (subject or "").strip()
     body = (body or "").strip()[:3000]
     sender = (sender or "").strip()
+
+    # Fast path: this import already classified the email in parallel.
+    precomputed = getattr(_precomputed, "map", None)
+    if precomputed:
+        cached_folder = precomputed.get(_folder_cache_key(subject, body))
+        if cached_folder:
+            return cached_folder
 
     # Personal corrections have priority over the general-purpose AI model.
     learned_folder = _user_correction_match(subject, body, user_id)
@@ -664,7 +682,10 @@ TASK_PRIORITIES = ["High", "Medium", "Low", "Normal"]
 TASK_STATUSES = ["Pending", "Completed", "Delayed"]
 
 
-def generate_task_notifications(user_id):
+_notify_last_run = {}
+
+
+def generate_task_notifications(user_id, force=False):
     """
     Create in-app reminders for active tasks.
     Reminders are generated when MindSort is opened/refreshed:
@@ -673,6 +694,12 @@ def generate_task_notifications(user_id):
       - After the due date while unfinished
     A unique database key prevents duplicate notifications.
     """
+    # Skip if this user's reminders were checked in the last 60 seconds.
+    now_ts = time.time()
+    if not force and now_ts - _notify_last_run.get(user_id, 0) < 60:
+        return 0
+    _notify_last_run[user_id] = now_ts
+
     today = local_today()
     conn = connect_db()
     created = 0
@@ -771,7 +798,7 @@ def add_personal_task(title, description, category_name, priority_name,
     finally:
         conn.close()
 
-    generate_task_notifications(user_id)
+    generate_task_notifications(user_id, force=True)
     return f"Task added: **{escape(title)}**"
 
 
@@ -847,7 +874,7 @@ def update_personal_task_status(task_id, status_value, request: gr.Request):
 
     if not changed:
         return "That task ID was not found in your account."
-    generate_task_notifications(user_id)
+    generate_task_notifications(user_id, force=True)
     return f"Task #{task_id} status updated to **{status_value}**."
 
 
@@ -879,7 +906,7 @@ def update_personal_task_deadline(task_id, new_due_date, request: gr.Request):
 
     if not changed:
         return "Task not found, or it is already completed."
-    generate_task_notifications(user_id)
+    generate_task_notifications(user_id, force=True)
     return f"Deadline for task #{task_id} updated to **{parsed_due.strftime('%d %b %Y')}**."
 
 
@@ -1056,7 +1083,7 @@ def dashboard(request: gr.Request):
 
     generate_task_notifications(user_id)
     df = read_df(
-        "SELECT * FROM messages WHERE user_id = %s",
+        "SELECT is_task, category, priority FROM messages WHERE user_id = %s",
         (user_id,),
     )
     personal = read_df(
@@ -1451,36 +1478,57 @@ def fetch_and_organize_gmail(
         cursor = conn.cursor()
         email = connection["email"]
 
+        # Step 1: find which messages are new.
+        new_ids = []
         for ref in message_refs:
-            if folders.has_card(
-                cursor,
-                user_id,
-                email,
-                ref["id"],
-            ):
+            if folders.has_card(cursor, user_id, email, ref["id"]):
                 skipped += 1
-                continue
+            else:
+                new_ids.append(ref["id"])
 
-            item = service.users().messages().get(
-                userId="me",
-                id=ref["id"],
-                format="full",
-            ).execute()
+        # Step 2: download the new messages in parallel (one Gmail client per thread).
+        credentials = connection["credentials"]
+        thread_data = threading.local()
+
+        def _download(message_id):
+            try:
+                svc = getattr(thread_data, "service", None)
+                if svc is None:
+                    svc = build(
+                        "gmail", "v1",
+                        credentials=credentials,
+                        cache_discovery=False,
+                    )
+                    thread_data.service = svc
+                return svc.users().messages().get(
+                    userId="me", id=message_id, format="full",
+                ).execute()
+            except Exception as dl_error:
+                print("GMAIL DOWNLOAD ERROR:", repr(dl_error), flush=True)
+                return None
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            downloaded = list(pool.map(_download, new_ids))
+
+        entries = []
+        for item in downloaded:
+            if not item:
+                continue
 
             headers = {
                 h.get("name", "").lower(): h.get("value", "")
                 for h in item.get("payload", {}).get("headers", [])
             }
-
             subject = headers.get("subject", "(No subject)")
             sender = headers.get("from", "Unknown sender")
             body = decode_gmail_body(item.get("payload", {}))
             snippet = item.get("snippet", "")
+            text = body or snippet
 
             content = (
                 f"Subject: {subject}\n"
                 f"From: {sender}\n\n"
-                f"{body or snippet}"
+                f"{text}"
             )[:MAX_MESSAGE_LENGTH]
 
             internal_ms = int(item.get("internalDate", 0) or 0)
@@ -1490,53 +1538,82 @@ def fetch_and_organize_gmail(
                 else datetime.now()
             )
 
-            folders.save_folder_card(
-                cursor,
-                user_id,
-                email,
-                item["id"],
-                subject,
-                sender,
-                body or snippet,
-                received,
-            )
+            entries.append({
+                "id": item["id"], "subject": subject, "sender": sender,
+                "text": text, "content": content, "received": received,
+            })
 
-            category_name, confidence = classify_message(content)
-            priority = detect_priority(content)
-            task = detect_task(content)
-            deadline = detect_deadline(content)
-
-            cursor.execute(
-                """
-                INSERT INTO messages
-                (user_id, message, category, is_task, deadline, priority,
-                 completed, created_at, gmail_account, gmail_message_id)
-                VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s, %s)
-                ON CONFLICT DO NOTHING
-                """,
-                (
-                    user_id,
-                    content,
-                    category_name,
-                    task,
-                    deadline,
-                    priority,
-                    received.strftime("%Y-%m-%d %H:%M:%S"),
-                    email,
-                    item["id"],
-                ),
-            )
-
-            if cursor.rowcount:
-                imported += 1
-                results.append(
-                    f"- **{escape(subject[:100])}** — "
-                    f"{category_name}, {priority} priority, "
-                    f"Task: {task} "
-                    f"(AI confidence {confidence}%)"
+        # Step 3: choose folders with Groq in parallel.
+        def _pick_folder(entry):
+            try:
+                return classify_email_folder_with_groq(
+                    entry["subject"], entry["text"],
+                    user_id=user_id, sender=entry["sender"],
                 )
-            else:
-                skipped += 1
+            except Exception as cls_error:
+                print("PARALLEL CLASSIFY ERROR:", repr(cls_error), flush=True)
+                return None
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            picked = list(pool.map(_pick_folder, entries))
+
+        _precomputed.map = {
+            _folder_cache_key(e["subject"], e["text"]): f
+            for e, f in zip(entries, picked) if f
+        }
+
+        # Step 4: save everything (the folder choices are now instant lookups).
+        try:
+            for entry in entries:
+                folders.save_folder_card(
+                    cursor,
+                    user_id,
+                    email,
+                    entry["id"],
+                    entry["subject"],
+                    entry["sender"],
+                    entry["text"],
+                    entry["received"],
+                )
+
+                category_name, confidence = classify_message(entry["content"])
+                priority = detect_priority(entry["content"])
+                task = detect_task(entry["content"])
+                deadline = detect_deadline(entry["content"])
+
+                cursor.execute(
+                    """
+                    INSERT INTO messages
+                    (user_id, message, category, is_task, deadline, priority,
+                     completed, created_at, gmail_account, gmail_message_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s, %s)
+                    ON CONFLICT DO NOTHING
+                    """,
+                    (
+                        user_id,
+                        entry["content"],
+                        category_name,
+                        task,
+                        deadline,
+                        priority,
+                        entry["received"].strftime("%Y-%m-%d %H:%M:%S"),
+                        email,
+                        entry["id"],
+                    ),
+                )
+
+                if cursor.rowcount:
+                    imported += 1
+                    results.append(
+                        f"- **{escape(entry['subject'][:100])}** — "
+                        f"{category_name}, {priority} priority, "
+                        f"Task: {task} "
+                        f"(AI confidence {confidence}%)"
+                    )
+                else:
+                    skipped += 1
+        finally:
+            _precomputed.map = None
 
         conn.commit()
 
@@ -2509,6 +2586,17 @@ body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),
 @media(max-width:680px) { .gradio-container { padding:10px !important; } .gradio-container .tabs { display:flex !important; flex-direction:column !important; } .gradio-container .tabs > .tab-nav { position:relative !important; top:auto !important; width:100% !important; } .ms-dash-heading { flex-direction:column !important; align-items:flex-start !important; } }
 
 
+/* Radio buttons and checkboxes: clear selected state (earlier input rules hid it). */
+.gradio-container input[type="radio"], .gradio-container input[type="checkbox"] { appearance:none !important; -webkit-appearance:none !important; width:18px !important; height:18px !important; min-width:18px !important; padding:0 !important; margin:0 6px 0 0 !important; border:2px solid #8f93c9 !important; border-radius:50% !important; background:rgba(9,12,29,.92) !important; background-image:none !important; box-shadow:none !important; cursor:pointer !important; flex:0 0 18px !important; }
+.gradio-container input[type="checkbox"] { border-radius:5px !important; }
+.gradio-container input[type="radio"]:checked { background:#ffffff !important; border-color:#ffffff !important; box-shadow:inset 0 0 0 4px #1a1340 !important; }
+.gradio-container input[type="checkbox"]:checked { background:#ffffff !important; border-color:#ffffff !important; box-shadow:inset 0 0 0 3px #1a1340 !important; }
+.gradio-container label.selected, .gradio-container label:has(input:checked) { border-color:#9b6bff !important; background:rgba(117,70,225,.30) !important; color:#fff !important; }
+
+/* Performance: show only the active page; drop GPU-heavy blur effects. */
+.gradio-container .ms-page { display:none !important; }
+.gradio-container .ms-page.ms-active { display:flex !important; }
+.gradio-container *, .ms-night-scene { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
 /* ============ CUSTOM SIDEBAR NAV (Template 3) — replaces tab bar ============ */
 #ms-shell { display:flex !important; flex-wrap:nowrap !important; align-items:flex-start !important; gap:20px !important; width:100% !important; }
 .gradio-container #ms-sidebar { flex:0 0 224px !important; width:224px !important; min-width:224px !important; max-width:224px !important; position:sticky !important; top:16px !important; padding:17px 12px !important; gap:7px !important; border:1px solid rgba(138,126,255,.19) !important; border-radius:23px !important; background:linear-gradient(180deg,rgba(10,13,34,.96),rgba(6,8,22,.97)) !important; box-shadow:0 22px 60px rgba(0,0,0,.42), inset 0 1px rgba(255,255,255,.04) !important; backdrop-filter:blur(22px) !important; }
@@ -2517,7 +2605,7 @@ body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),
 .gradio-container #ms-sidebar .ms-nav-caption { color:#8c91b8; font-size:9px; font-weight:800; letter-spacing:.16em; padding:2px 12px 12px; }
 .gradio-container #ms-sidebar button.ms-nav-btn { width:100% !important; min-height:43px !important; justify-content:flex-start !important; text-align:left !important; padding:10px 13px !important; border-radius:13px !important; font-size:13px !important; font-weight:650 !important; white-space:normal !important; background:transparent !important; background-image:none !important; color:#b6bddb !important; border:1px solid transparent !important; box-shadow:none !important; transition:background .2s ease, transform .2s ease, color .2s ease !important; }
 .gradio-container #ms-sidebar button.ms-nav-btn:hover { background:rgba(148,103,231,.13) !important; color:#fff !important; transform:translateX(3px) !important; filter:none !important; }
-.gradio-container #ms-sidebar button.ms-nav-btn.primary { background:linear-gradient(100deg,rgba(117,70,225,.42),rgba(63,67,168,.18)) !important; border-color:rgba(153,121,255,.36) !important; color:#fff !important; box-shadow:inset 3px 0 #9b6bff, 0 0 22px rgba(115,74,220,.12) !important; }
+.gradio-container #ms-sidebar button.ms-nav-btn.ms-nav-active { background:linear-gradient(100deg,rgba(117,70,225,.42),rgba(63,67,168,.18)) !important; border-color:rgba(153,121,255,.36) !important; color:#fff !important; box-shadow:inset 3px 0 #9b6bff, 0 0 22px rgba(115,74,220,.12) !important; }
 @media (max-width:900px) { .gradio-container #ms-sidebar { flex-basis:184px !important; width:184px !important; min-width:184px !important; max-width:184px !important; } #ms-shell { gap:13px !important; } }
 @media (max-width:680px) {
   #ms-shell { gap:8px !important; }
@@ -2526,6 +2614,28 @@ body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),
   .gradio-container #ms-sidebar .ms-nav-caption { font-size:7px; padding:2px 6px 8px; }
   .gradio-container #ms-sidebar button.ms-nav-btn { min-height:40px !important; padding:8px !important; font-size:11px !important; line-height:1.2 !important; }
 }
+
+/* Template 3 finishing overrides: compact welcome header + selected radio feedback */
+.ms-night-scene { position:fixed !important; inset:0 !important; z-index:-2 !important; opacity:.96 !important; pointer-events:none !important; }
+.ms-night-hero { min-height:185px !important; margin:0 0 18px !important; padding:25px 28px !important; border-radius:22px !important; background:radial-gradient(ellipse at 80% 45%,rgba(134,72,235,.23),transparent 43%),linear-gradient(115deg,rgba(7,9,25,.95),rgba(12,13,34,.74)) !important; border:1px solid rgba(145,113,255,.18) !important; box-shadow:0 15px 45px rgba(0,0,0,.25) !important; }
+.ms-night-hero .ms-hero-copy { max-width:70% !important; }
+.ms-night-hero h1 { font-size:clamp(25px,3vw,38px) !important; line-height:1.15 !important; margin:0 0 9px !important; }
+.ms-night-hero p { font-size:13px !important; line-height:1.6 !important; color:#b9c0dd !important; max-width:560px !important; }
+.ms-night-hero .ms-hero-kicker { font-size:10px !important; color:#b18cff !important; margin-bottom:8px !important; }
+.ms-night-hero .ms-float-card { display:none !important; }
+.gradio-container #ms-sidebar { min-height:calc(100vh - 45px) !important; }
+.gradio-container #ms-sidebar .ms-brand { padding:15px 12px 7px !important; font-size:21px !important; letter-spacing:-.02em !important; }
+.gradio-container #ms-sidebar button.ms-nav-btn { min-height:44px !important; }
+.gradio-container #ms-content { padding-top:3px !important; }
+.gradio-container .ms-page { gap:14px !important; }
+.gradio-container input[type="radio"] { appearance:none !important; -webkit-appearance:none !important; border-radius:50% !important; background:#15132d !important; border:2px solid #a7a2d5 !important; width:18px !important; height:18px !important; min-width:18px !important; display:inline-block !important; opacity:1 !important; visibility:visible !important; }
+.gradio-container input[type="radio"]:checked { background:#fff !important; border-color:#fff !important; box-shadow:inset 0 0 0 4px #211742 !important; }
+.gradio-container [role="radio"] { border-radius:12px !important; transition:background .15s ease,border-color .15s ease,box-shadow .15s ease !important; }
+.gradio-container [role="radio"][aria-checked="true"], .gradio-container [role="radio"][data-checked="true"] { background:rgba(123,83,225,.25) !important; border:1px solid rgba(166,132,255,.65) !important; box-shadow:inset 0 0 0 1px rgba(166,132,255,.18),0 0 14px rgba(120,76,220,.12) !important; color:#fff !important; }
+.gradio-container label:has(input[type="radio"]:checked) { background:rgba(123,83,225,.25) !important; border:1px solid rgba(166,132,255,.65) !important; box-shadow:inset 0 0 0 1px rgba(166,132,255,.18) !important; border-radius:12px !important; color:#fff !important; }
+.gradio-container label:has(input[type="radio"]) { border:1px solid transparent !important; border-radius:12px !important; transition:background .15s ease,border-color .15s ease !important; }
+@media(max-width:680px) { .ms-night-hero { min-height:155px !important; padding:20px 16px !important; } .ms-night-hero .ms-hero-copy { max-width:100% !important; } }
+
 """
 for token, key in {
     "__BG__": "bg", "__PANEL__": "panel", "__ACCENT__": "accent",
@@ -2571,17 +2681,29 @@ with gr.Blocks(
  <g opacity=".75"><use href="#pine" transform="translate(0 760) scale(2.1)"/><use href="#pine" transform="translate(210 760) scale(1.85)"/><use href="#pine" transform="translate(390 790) scale(1.75)"/><use href="#pine" transform="translate(650 775) scale(1.9)"/><use href="#pine" transform="translate(890 760) scale(2.05)"/><use href="#pine" transform="translate(1130 785) scale(1.8)"/><use href="#pine" transform="translate(1390 760) scale(2.05)"/><use href="#pine" transform="translate(1640 785) scale(1.85)"/><use href="#pine" transform="translate(1900 755) scale(2.05)"/></g>
  <g fill="none" stroke="#8e4eb5" stroke-width="3" opacity=".15" filter="url(#mistBlur)"><path d="M0 690 Q480 610 930 690 T1920 670"/><path d="M0 820 Q500 740 980 815 T1920 790"/></g>
  <path d="M0 980 Q260 900 500 950 T980 930 T1450 955 T1920 900 V1080 H0Z" fill="#030306" opacity=".85"/>
+ <!-- Template 3 inspired moon + seated silhouette on the right horizon -->
+ <g opacity=".76">
+   <circle cx="1510" cy="465" r="150" fill="#6e35bb" opacity=".12"/>
+   <circle cx="1510" cy="465" r="124" fill="none" stroke="#9b56e9" stroke-width="3" opacity=".6"/>
+   <circle cx="1510" cy="465" r="112" fill="none" stroke="#d1a7ff" stroke-width="1.4" opacity=".4"/>
+   <circle cx="1510" cy="465" r="104" fill="#281347" opacity=".35"/>
+ </g>
+ <g fill="#030307" opacity=".98">
+   <path d="M1290 820 Q1390 780 1480 812 Q1580 830 1685 782 Q1780 748 1920 800 V1080 H1260Z"/>
+   <path d="M1540 756 L1576 746 L1602 760 L1593 773 L1575 767 L1559 784 L1543 784Z"/>
+   <path d="M1573 742 Q1583 730 1596 737 Q1608 745 1601 757 Q1594 768 1580 758Z"/>
+   <path d="M1582 757 L1576 786 L1559 795 L1550 808 L1562 814 L1583 800 L1593 782 L1606 795 L1628 799 L1632 787 L1606 775Z"/>
+   <path d="M1555 804 L1537 817 L1520 828 L1527 839 L1546 833 L1570 822 L1590 828 L1613 840 L1625 831 L1608 815 L1588 805Z"/>
+   <path d="M1530 837 L1630 837 L1664 847 L1710 847 L1738 861 L1500 861Z"/>
+ </g>
 </svg>
 </div>
 <section class="ms-hero ms-night-hero">
   <div class="ms-hero-copy">
     <div class="ms-hero-kicker">✦ YOUR INTELLIGENT WORKSPACE</div>
-    <h1>Welcome back to<br><span style="color:#8ddfff">MindSort AI</span></h1>
-    <p>Your inbox is organized and ready. Focus on what matters while MindSort keeps your messages, tasks and deadlines in order.</p>
+    <h1>Welcome back,<br><span style="color:#a98bff">Vetrivel!</span></h1>
+    <p>Smarter organization. Greater focus. Keep your messages, tasks and deadlines in one calm workspace.</p>
   </div>
-  <div class="ms-float-card card-a"><span class="ms-card-dot"></span>Inbox organized<br><small>Study · Work · Home</small></div>
-  <div class="ms-float-card card-b"><span class="ms-card-dot"></span>Tasks in focus<br><small>Deadlines tracked</small></div>
-  <div class="ms-float-card card-c"><span class="ms-card-dot"></span>MindSort AI<br><small>Smart message flow</small></div>
 </section>
 """)
 
@@ -2591,8 +2713,8 @@ with gr.Blocks(
         with gr.Column(scale=0, min_width=224, elem_id="ms-sidebar"):
             gr.HTML('<div class="ms-brand">🧠 MindSort AI</div><div class="ms-nav-caption">WORKSPACE</div>')
             ms_nav_buttons = [
-                gr.Button(label, variant=("primary" if i == 0 else "secondary"),
-                          elem_classes=["ms-nav-btn"])
+                gr.Button(label, variant="secondary",
+                          elem_classes=["ms-nav-btn"] + (["ms-nav-active"] if i == 0 else []))
                 for i, label in enumerate(MS_NAV_LABELS)
             ]
         with gr.Column(scale=1, elem_id="ms-content"):
@@ -2600,7 +2722,7 @@ with gr.Blocks(
             # ----------------------------------------------------
             # SUMMARIZE
             # ----------------------------------------------------
-            with gr.Column(visible=True) as ms_page_0:
+            with gr.Column(visible=True, elem_classes=["ms-page", "ms-active"]) as ms_page_0:
                 gr.Markdown(
                     "Paste an email, notice or message below. "
                     "When you click **Summarize**, MindSort categorizes it, "
@@ -2632,7 +2754,7 @@ with gr.Blocks(
             # ----------------------------------------------------
             # TASKS
             # ----------------------------------------------------
-            with gr.Column(visible=False) as ms_page_1:
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_1:
                 gr.Markdown("## Personal task manager")
                 gr.Markdown(
                     "Add any task yourself, choose its category and deadline, "
@@ -2769,7 +2891,7 @@ with gr.Blocks(
             # ----------------------------------------------------
             # SEARCH
             # ----------------------------------------------------
-            with gr.Column(visible=False) as ms_page_2:
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_2:
                 keyword = gr.Textbox(label="Search keyword")
 
                 category = gr.Dropdown(
@@ -2803,7 +2925,7 @@ with gr.Blocks(
             # ----------------------------------------------------
             # DASHBOARD
             # ----------------------------------------------------
-            with gr.Column(visible=False) as ms_page_3:
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_3:
                 dashboard_button = gr.Button("Refresh Dashboard")
                 dashboard_output = gr.HTML()
 
@@ -2829,7 +2951,7 @@ with gr.Blocks(
             # ----------------------------------------------------
             # EXPORT
             # ----------------------------------------------------
-            with gr.Column(visible=False) as ms_page_4:
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_4:
                 export_button = gr.Button("Export CSV")
                 export_output = gr.File()
 
@@ -2841,7 +2963,7 @@ with gr.Blocks(
             # ----------------------------------------------------
             # GMAIL
             # ----------------------------------------------------
-            with gr.Column(visible=False) as ms_page_5:
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_5:
                 gr.Markdown("""
 ## Connect your email accounts
 
@@ -2909,7 +3031,7 @@ or modify your Gmail messages. Importing does not run summarization.
             # ----------------------------------------------------
             # FOLDERS
             # ----------------------------------------------------
-            with gr.Column(visible=False) as ms_page_6:
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_6:
                 gr.Markdown(
                     "Pick an account, then choose a folder to open its emails. "
                     "Touch an email subject to open that message in Gmail."
@@ -2977,7 +3099,7 @@ or modify your Gmail messages. Importing does not run summarization.
             # ----------------------------------------------------
             # PERSONAL TRAINING CENTER
             # ----------------------------------------------------
-            with gr.Column(visible=False) as ms_page_7:
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_7:
                 gr.Markdown("""
 ## Teach MindSort AI your preferences
 
@@ -3060,7 +3182,7 @@ Your training examples are private to your account.
             # ----------------------------------------------------
             # TESTING
             # ----------------------------------------------------
-            with gr.Column(visible=False) as ms_page_8:
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_8:
                 test_button = gr.Button("Run Tests")
                 test_output = gr.Textbox(lines=8)
 
@@ -3072,7 +3194,7 @@ Your training examples are private to your account.
             # ----------------------------------------------------
             # DEPLOYMENT
             # ----------------------------------------------------
-            with gr.Column(visible=False) as ms_page_9:
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_9:
                 deployment_button = gr.Button(
                     "View Deployment Checklist"
                 )
@@ -3084,21 +3206,17 @@ Your training examples are private to your account.
                 )
 
 
-    # Sidebar navigation: show one page, highlight its button.
-    ms_pages = [ms_page_0, ms_page_1, ms_page_2, ms_page_3, ms_page_4, ms_page_5, ms_page_6, ms_page_7, ms_page_8, ms_page_9]
-
-    def _ms_make_nav(selected):
-        def _go():
-            return (
-                [gr.update(visible=(i == selected)) for i in range(len(ms_pages))]
-                + [gr.update(variant=("primary" if i == selected else "secondary"))
-                   for i in range(len(ms_pages))]
-            )
-        return _go
-
+    # Sidebar navigation runs entirely in the browser: no server call, so it is instant.
     for _i, _btn in enumerate(ms_nav_buttons):
-        _btn.click(_ms_make_nav(_i), inputs=None,
-                   outputs=ms_pages + ms_nav_buttons)
+        _btn.click(
+            fn=None, inputs=None, outputs=None,
+            js=(
+                "() => { "
+                "document.querySelectorAll('.ms-page').forEach((el, k) => el.classList.toggle('ms-active', k === %d)); "
+                "document.querySelectorAll('button.ms-nav-btn').forEach((b, k) => b.classList.toggle('ms-nav-active', k === %d)); "
+                "window.scrollTo(0, 0); }"
+            ) % (_i, _i),
+        )
 
     gr.Markdown("""
 ---
