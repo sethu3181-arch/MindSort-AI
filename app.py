@@ -2789,6 +2789,55 @@ body { background-image:radial-gradient(ellipse at 20% 10%,rgba(80,175,125,.28),
 @media(max-width:680px) { .ms-gl-header { align-items:flex-start; flex-direction:column; margin-bottom:12px; } .ms-gl-live { display:none; } .ms-gl-grid { grid-template-columns:1fr; gap:12px; } .ms-gl-stat-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; } .ms-gl-stat { min-height:110px; } .ms-gl-actions { grid-template-columns:repeat(2,minmax(0,1fr)); } .ms-gl-folder-row { grid-template-columns:32px minmax(70px,1fr) minmax(55px,.8fr) 26px 10px; } .ms-gl-priority-grid { grid-template-columns:1fr; } }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
 """
+CUSTOM_CSS += r"""
+/* FINAL OVERRIDES: Emerald/Sage + Soft Gray/Off-White. No tree image, purple haze, or black backdrop. */
+:root, html { color-scheme: light !important; }
+html, body, gradio-app, .gradio-container, .gradio-container main {
+  background: #f3f6f2 !important; color: #183b2c !important;
+}
+body, body::before, body::after { background-image: none !important; content: none !important; }
+.ms-night-scene, .ms-night-hero, .ms-night-scene svg { display:none !important; visibility:hidden !important; opacity:0 !important; }
+.gradio-container { background: transparent !important; }
+#ms-shell, #ms-content, .ms-page { background: transparent !important; }
+:root {
+ --ms-bg:#f3f6f2 !important; --ms-panel:rgba(255,255,255,.74) !important;
+ --ms-accent:#17865c !important; --ms-accent-2:#68b58d !important;
+ --ms-glow:rgba(79,165,120,.18) !important; --ms-text:#173a2b !important;
+ --ms-muted:#61796b !important; --ms-border:rgba(76,126,98,.22) !important;
+}
+.gradio-container .tabs > .tab-nav, .gradio-container #ms-sidebar {
+ background:linear-gradient(155deg,rgba(221,237,226,.94),rgba(242,246,242,.92)) !important;
+ border:1px solid rgba(91,141,111,.25) !important;
+ box-shadow:0 16px 42px rgba(38,83,57,.12),inset 0 1px rgba(255,255,255,.9) !important;
+ backdrop-filter:blur(22px) !important;
+}
+.gradio-container .tabs > .tab-nav button[role="tab"], .gradio-container #ms-sidebar button.ms-nav-btn { color:#335845 !important; }
+.gradio-container .tabs > .tab-nav button[role="tab"][aria-selected="true"], .gradio-container #ms-sidebar button.ms-nav-btn.ms-nav-active {
+ background:linear-gradient(100deg,rgba(44,155,103,.2),rgba(105,183,139,.13)) !important;
+ border-color:rgba(48,143,91,.38) !important; box-shadow:inset 3px 0 #23885e,0 7px 20px rgba(35,126,80,.12) !important; color:#164d34 !important;
+}
+.gradio-container input,.gradio-container textarea,.gradio-container select,.gradio-container [role="listbox"],.gradio-container .input-container {
+ background:rgba(255,255,255,.86) !important; color:#203d2d !important; border:1px solid rgba(87,132,103,.3) !important;
+}
+.gradio-container input::placeholder,.gradio-container textarea::placeholder { color:#809486 !important; }
+.gradio-container button:not([role="tab"]) { background:linear-gradient(135deg,#319b6b,#17754d) !important; color:white !important; border:1px solid rgba(75,155,111,.35) !important; box-shadow:0 5px 16px rgba(37,117,75,.14) !important; }
+.gradio-container button:not([role="tab"]):hover { filter:brightness(1.05) !important; }
+.ms-hero, .ms-gl-panel, .ms-gl-stat, .ms-gl-quote, .ms-dash-panel, .ms-dash-metric, .ms-dash-bottom {
+ background:linear-gradient(145deg,rgba(255,255,255,.88),rgba(225,237,228,.78)) !important;
+ border-color:rgba(92,143,112,.24) !important; box-shadow:0 14px 36px rgba(48,92,63,.12),inset 0 1px rgba(255,255,255,.92) !important;
+ color:#183d2c !important; backdrop-filter:blur(16px) !important;
+}
+.ms-hero h1,.ms-dash-heading h2,.ms-gl-header h2,.ms-gl-panel-heading h3,.ms-gl-quick h3,.ms-dash-panel h3,.ms-dash-metric strong,.ms-gl-stat strong { color:#173d2c !important; }
+.ms-hero p,.ms-dash-heading p,.ms-gl-header p,.ms-gl-folder-name,.ms-gl-stat span,.ms-dash-metric small,.ms-dash-bar-label,.ms-dash-priority-row { color:#536d5d !important; }
+.ms-gl-kicker,.ms-gl-live,.ms-gl-panel-heading span,.ms-gl-quote-mark,.ms-gl-sparkle { color:#21845a !important; }
+.ms-gl-track,.ms-dash-track,.ms-dash-progress-track { background:rgba(45,104,68,.12) !important; }
+.ms-gl-track i,.ms-dash-fill { background:linear-gradient(90deg,#279263,#73c79b) !important; box-shadow:none !important; }
+.ms-gl-quote p { color:#244c36 !important; }
+.ms-dash-priority-row b,.ms-gl-folder-row b { color:#244c36 !important; }
+.gradio-container textarea { background:#fff !important; color:#233d2c !important; }
+@media(max-width:680px){ .gradio-container { padding-left:8px !important; padding-right:8px !important; } }
+"""
+
 
 # Gradio 6: theme and CSS are supplied when the Blocks app is mounted.
 MINDSORT_THEME = gr.themes.Base(
@@ -2809,51 +2858,7 @@ MS_NAV_LABELS = ['📝 Summarize', '📋 Tasks', '🔍 Search', '📊 Dashboard'
 with gr.Blocks(
     title="MindSort AI",
 ) as app:
-
-    gr.HTML(r"""
-<div class="ms-night-scene" aria-hidden="true">
-<svg viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
- <defs>
-  <linearGradient id="forestSky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#020205"/><stop offset=".48" stop-color="#10091c"/><stop offset=".78" stop-color="#1c0d2d"/><stop offset="1" stop-color="#08050f"/></linearGradient>
-  <radialGradient id="purpleHaze"><stop stop-color="#2c8065" stop-opacity=".38"/><stop offset=".55" stop-color="#174b3a" stop-opacity=".16"/><stop offset="1" stop-color="#07140f" stop-opacity="0"/></radialGradient>
-  <linearGradient id="hillBack" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#183d32"/><stop offset="1" stop-color="#081c15"/></linearGradient>
-  <linearGradient id="hillMid" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#123126"/><stop offset="1" stop-color="#06140d"/></linearGradient>
-  <linearGradient id="hillFront" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#0b1f16"/><stop offset="1" stop-color="#04100a"/></linearGradient>
-  <filter id="mistBlur"><feGaussianBlur stdDeviation="28"/></filter>
-  <g id="pine"><path d="M0 0 L-28 62 H-13 L-42 112 H-17 L-53 170 H53 L17 112 H42 L13 62 H28Z" fill="#08070e"/><path d="M0 10 L-20 63 H-8 L-30 110 H-10 L-38 159 H0Z" fill="#21102d" opacity=".72"/><rect x="-4" y="160" width="8" height="30" fill="#050408"/></g>
- </defs>
- <rect width="1920" height="1080" fill="url(#forestSky)"/>
- <ellipse cx="1050" cy="490" rx="680" ry="280" fill="url(#purpleHaze)"/>
- <g fill="#e9dfff" opacity=".72"><circle cx="120" cy="115" r="2"/><circle cx="240" cy="220" r="1.5"/><circle cx="370" cy="95" r="1.8"/><circle cx="520" cy="180" r="1.3"/><circle cx="690" cy="80" r="2"/><circle cx="820" cy="210" r="1.3"/><circle cx="980" cy="105" r="1.8"/><circle cx="1110" cy="170" r="1.4"/><circle cx="1280" cy="78" r="1.7"/><circle cx="1450" cy="155" r="1.3"/><circle cx="1690" cy="100" r="1.8"/><circle cx="1800" cy="250" r="1.4"/><circle cx="90" cy="360" r="1.3"/><circle cx="420" cy="310" r="1.4"/><circle cx="740" cy="330" r="1.4"/><circle cx="1530" cy="330" r="1.5"/><circle cx="1770" cy="390" r="1.6"/></g>
- <g fill="#a76bda" opacity=".62"><circle cx="300" cy="150" r="2.5"/><circle cx="900" cy="160" r="2"/><circle cx="1340" cy="130" r="2.5"/><circle cx="1630" cy="310" r="2"/></g>
- <path d="M0 660 Q180 570 390 635 T790 610 Q1030 545 1260 620 T1640 600 Q1810 570 1920 620 V1080 H0Z" fill="url(#hillBack)"/>
- <path d="M0 760 Q230 650 460 710 Q690 770 900 680 Q1130 590 1350 700 Q1600 790 1920 650 V1080 H0Z" fill="url(#hillMid)"/>
- <path d="M0 875 Q260 730 500 810 Q760 900 1010 780 Q1280 650 1510 790 Q1730 900 1920 790 V1080 H0Z" fill="url(#hillFront)"/>
- <g opacity=".92">
-  <use href="#pine" transform="translate(55 590) scale(1.55)"/><use href="#pine" transform="translate(155 635) scale(1.15)"/><use href="#pine" transform="translate(280 585) scale(1.7)"/><use href="#pine" transform="translate(410 650) scale(1.2)"/><use href="#pine" transform="translate(560 610) scale(1.45)"/><use href="#pine" transform="translate(710 655) scale(1.15)"/><use href="#pine" transform="translate(860 575) scale(1.65)"/><use href="#pine" transform="translate(1010 645) scale(1.18)"/><use href="#pine" transform="translate(1170 590) scale(1.55)"/><use href="#pine" transform="translate(1320 645) scale(1.18)"/><use href="#pine" transform="translate(1480 575) scale(1.65)"/><use href="#pine" transform="translate(1630 630) scale(1.2)"/><use href="#pine" transform="translate(1780 575) scale(1.6)"/><use href="#pine" transform="translate(1880 640) scale(1.15)"/>
- </g>
- <g opacity=".75"><use href="#pine" transform="translate(0 760) scale(2.1)"/><use href="#pine" transform="translate(210 760) scale(1.85)"/><use href="#pine" transform="translate(390 790) scale(1.75)"/><use href="#pine" transform="translate(650 775) scale(1.9)"/><use href="#pine" transform="translate(890 760) scale(2.05)"/><use href="#pine" transform="translate(1130 785) scale(1.8)"/><use href="#pine" transform="translate(1390 760) scale(2.05)"/><use href="#pine" transform="translate(1640 785) scale(1.85)"/><use href="#pine" transform="translate(1900 755) scale(2.05)"/></g>
- <g fill="none" stroke="#8e4eb5" stroke-width="3" opacity=".15" filter="url(#mistBlur)"><path d="M0 690 Q480 610 930 690 T1920 670"/><path d="M0 820 Q500 740 980 815 T1920 790"/></g>
- <path d="M0 980 Q260 900 500 950 T980 930 T1450 955 T1920 900 V1080 H0Z" fill="#04100a" opacity=".85"/>
- <!-- Template 3 inspired moon + seated silhouette on the right horizon -->
- <g opacity=".76">
-   <circle cx="1510" cy="465" r="150" fill="#38a77c" opacity=".12"/>
-   <circle cx="1510" cy="465" r="124" fill="none" stroke="#8ad7b5" stroke-width="3" opacity=".6"/>
-   <circle cx="1510" cy="465" r="112" fill="none" stroke="#d5f1df" stroke-width="1.4" opacity=".4"/>
-   <circle cx="1510" cy="465" r="104" fill="#281347" opacity=".35"/>
- </g>
- <g fill="#030307" opacity=".98">
-   <path d="M1290 820 Q1390 780 1480 812 Q1580 830 1685 782 Q1780 748 1920 800 V1080 H1260Z"/>
-   <path d="M1540 756 L1576 746 L1602 760 L1593 773 L1575 767 L1559 784 L1543 784Z"/>
-   <path d="M1573 742 Q1583 730 1596 737 Q1608 745 1601 757 Q1594 768 1580 758Z"/>
-   <path d="M1582 757 L1576 786 L1559 795 L1550 808 L1562 814 L1583 800 L1593 782 L1606 795 L1628 799 L1632 787 L1606 775Z"/>
-   <path d="M1555 804 L1537 817 L1520 828 L1527 839 L1546 833 L1570 822 L1590 828 L1613 840 L1625 831 L1608 815 L1588 805Z"/>
-   <path d="M1530 837 L1630 837 L1664 847 L1710 847 L1738 861 L1500 861Z"/>
- </g>
-</svg>
-</div>
-
-""")
+    # Removed legacy purple/black tree scenery; emerald sage gradient is CSS-only.
 
     hero_greeting = gr.HTML(value="<section class='ms-hero ms-night-hero'><div class='ms-hero-copy'><div class='ms-hero-kicker'>✦ YOUR INTELLIGENT WORKSPACE</div><h1>Welcome back!</h1><p>Smarter organization. Greater focus. Keep your messages, tasks and deadlines in one calm workspace.</p></div></section>")
 
