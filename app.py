@@ -2636,6 +2636,12 @@ body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),
 .gradio-container label:has(input[type="radio"]) { border:1px solid transparent !important; border-radius:12px !important; transition:background .15s ease,border-color .15s ease !important; }
 @media(max-width:680px) { .ms-night-hero { min-height:155px !important; padding:20px 16px !important; } .ms-night-hero .ms-hero-copy { max-width:100% !important; } }
 
+/* Template 3 scenery visibility fix: SVG landscape sits above page backgrounds */
+.ms-night-scene { z-index:0 !important; opacity:1 !important; }
+html, body, gradio-app { background:transparent !important; }
+.gradio-container { background:transparent !important; position:relative !important; z-index:1 !important; }
+#ms-shell, #ms-sidebar, #ms-content, .ms-page { position:relative !important; z-index:1 !important; }
+
 """
 for token, key in {
     "__BG__": "bg", "__PANEL__": "panel", "__ACCENT__": "accent",
