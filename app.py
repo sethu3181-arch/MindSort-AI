@@ -2187,6 +2187,48 @@ body::before {
 }
 footer { display: none !important; }
 
+/* ---------- Text containment, contrast, and interaction states (layout unchanged) ----------
+.gradio-container, .gradio-container * { box-sizing: border-box !important; min-width: 0; }
+.gradio-container p, .gradio-container li, .gradio-container label, .gradio-container span,
+.gradio-container button, .gradio-container h1, .gradio-container h2, .gradio-container h3 {
+    overflow-wrap: break-word !important; word-break: normal !important; line-height: 1.4 !important;
+}
+.gradio-container button {
+    white-space: normal !important; text-align: center !important;
+    display: inline-flex !important; align-items: center !important; justify-content: center !important;
+    gap: 8px !important; padding: 10px 14px !important;
+    height: auto !important; min-height: 44px !important; overflow: visible !important;
+    transition: background .16s ease, border-color .16s ease, box-shadow .16s ease, transform .16s ease, filter .16s ease !important;
+}
+.gradio-container button:hover { filter: brightness(1.12) !important; }
+.gradio-container button:focus, .gradio-container button:focus-visible, .gradio-container button:active {
+    outline: 2px solid #ffffff !important; outline-offset: 2px !important;
+    filter: brightness(1.20) !important; transform: translateY(1px) !important;
+    box-shadow: 0 0 0 3px rgba(0,25,15,.55), 0 0 16px rgba(255,255,255,.32) !important;
+}
+/* Radio options: contrasting white marker and emerald selected surface */
+.gradio-container input[type="radio"] { accent-color: #ffffff !important; width: 18px !important; height: 18px !important; outline: 1px solid rgba(255,255,255,.75) !important; outline-offset: 1px !important; }
+.gradio-container label:has(input[type="radio"]) {
+    border-radius: 14px !important; padding: 10px 12px !important;
+    border: 1px solid rgba(255,255,255,.42) !important;
+    background: rgba(4,38,25,.72) !important; color: #ffffff !important;
+    transition: background .15s ease, border-color .15s ease, box-shadow .15s ease, transform .15s ease !important;
+}
+.gradio-container label:has(input[type="radio"]:checked) {
+    background: #087a4c !important; border: 2px solid #ffffff !important;
+    box-shadow: 0 0 0 3px rgba(0,35,20,.65), 0 0 18px rgba(255,255,255,.30) !important;
+    color: #ffffff !important; transform: translateY(-1px) !important;
+}
+.gradio-container label:has(input[type="radio"]:checked) span,
+.gradio-container label:has(input[type="radio"]:checked) p { color: #ffffff !important; font-weight: 800 !important; text-shadow: 0 1px 2px rgba(0,0,0,.6) !important; }
+.gradio-container label:has(input[type="radio"]):hover { border-color: #ffffff !important; background: rgba(18,130,82,.85) !important; }
+.gradio-container input[type="radio"]:checked { outline: 2px solid #ffffff !important; outline-offset: 2px !important; }
+#ms-sidebar button.ms-nav-btn.ms-nav-active { color: #ffffff !important; font-weight: 800 !important; outline: 2px solid #ffffff !important; outline-offset: 1px !important; background: linear-gradient(135deg,#16a66b,#087449) !important; box-shadow: 0 0 0 3px rgba(0,35,20,.6), 0 0 15px rgba(255,255,255,.2) !important; }
+#ms-sidebar button.ms-nav-btn:active, .ms-d-actions button:active { background: rgba(255,255,255,.38) !important; transform: scale(.975) !important; }
+.gradio-container .block label, .gradio-container .block label span { white-space: normal !important; overflow-wrap: break-word !important; }
+.gradio-container textarea { text-align: left !important; line-height: 1.55 !important; }
+.gradio-container button, .gradio-container button span, .gradio-container .icon-button { color: #ffffff !important; text-shadow: 0 1px 2px rgba(0,0,0,.48) !important; }
+
 /* ---------- Glass for every Gradio block ---------- */
 .gradio-container .block, .gradio-container .form, .gradio-container .panel {
     background: var(--ms-glass) !important;
