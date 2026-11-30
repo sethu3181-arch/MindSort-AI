@@ -1216,28 +1216,39 @@ def dashboard(request: gr.Request):
         (user_id,),
     )
 
-    total = len(df)
+    # Dashboard email totals and folder rows must use the adaptive folder_cards
+    # table (the actual folder assignment source), not messages.category.
+    # Aggregate across this user's connected Gmail accounts only.
+    folder_counts_df = read_df(
+        "SELECT folder, COUNT(*) AS n FROM folder_cards "
+        "WHERE user_id = %s GROUP BY folder",
+        (user_id,),
+    )
+    folder_counts = (
+        {str(row["folder"] or "Uncategorized"): int(row["n"])
+         for _, row in folder_counts_df.iterrows()}
+        if not folder_counts_df.empty else {}
+    )
+    total = sum(folder_counts.values())
+    organized_count = sum(
+        count for folder_name, count in folder_counts.items()
+        if str(folder_name).strip().lower() not in {"uncategorized", "unknown", ""}
+    )
+    coverage = round((organized_count / total) * 100) if total else 0
+
     email_tasks = df[df["is_task"] == "Yes"] if not df.empty else pd.DataFrame()
     personal_total = len(personal)
     personal_completed = int((personal["status"] == "Completed").sum()) if not personal.empty else 0
     personal_pending = personal_total - personal_completed
     unread = int((notification_df["is_read"] == False).sum()) if not notification_df.empty else 0  # noqa: E712
 
-    category_counts = (
-        df["category"].fillna("Uncategorized").value_counts().to_dict()
-        if not df.empty else {}
-    )
+    # Priority insights remain based on the messages table.
     priority_counts = (
         df["priority"].fillna("Normal").value_counts().to_dict()
         if not df.empty else {}
     )
 
     username = escape(display_name(current_username(request)) or "there")
-    organized_count = sum(
-        int(count) for category_name, count in category_counts.items()
-        if str(category_name).lower() not in {"uncategorized", "unknown"}
-    )
-    coverage = round((organized_count / total) * 100) if total else 0
     pending_count = personal_pending
     primary_gmail = load_gmail_connection(user_id, GMAIL_SLOTS[0])
     gmail_home_status = (
@@ -1249,13 +1260,13 @@ def dashboard(request: gr.Request):
 
     folder_order = ["Study", "Hackathon", "Work", "Events", "Home"]
     folder_icons = {"Study": "📘", "Hackathon": "💌", "Work": "💼", "Events": "📅", "Home": "🏠"}
-    max_folder = max([int(category_counts.get(k, 0)) for k in folder_order] + [1])
+    max_folder = max([int(folder_counts.get(k, 0)) for k in folder_order] + [1])
     folder_rows = "".join(
         "<div class='ms-d-frow' onclick=\"document.querySelectorAll('button.ms-nav-btn')[6]?.click()\">"
         f"<span class='ms-d-ficon {name.lower()}'>{folder_icons[name]}</span>"
         f"<span class='ms-d-fname'>{escape(name)}</span>"
-        f"<span class='ms-d-ftrack'><i class='{name.lower()}' style='width:{int(category_counts.get(name, 0)) / max_folder * 100:.1f}%'></i></span>"
-        f"<b>{int(category_counts.get(name, 0))}</b><span class='ms-d-chev'>›</span></div>"
+        f"<span class='ms-d-ftrack'><i class='{name.lower()}' style='width:{int(folder_counts.get(name, 0)) / max_folder * 100:.1f}%'></i></span>"
+        f"<b>{int(folder_counts.get(name, 0))}</b><span class='ms-d-chev'>›</span></div>"
         for name in folder_order
     )
 
