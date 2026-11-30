@@ -61,7 +61,7 @@ GROQ_MODEL = "openai/gpt-oss-20b"
 
 # Change this value to: violet, ocean, emerald, or sunset.
 # You can also set MINDSORT_VISUAL_THEME in Render environment variables.
-VISUAL_THEME = os.environ.get("MINDSORT_VISUAL_THEME", "violet").strip().lower()
+VISUAL_THEME = os.environ.get("MINDSORT_VISUAL_THEME", "emerald").strip().lower()
 
 GOOGLE_REDIRECT_URI = (
     "https://mindsort-ai.onrender.com/oauth2callback"
@@ -1140,55 +1140,47 @@ def dashboard(request: gr.Request):
         if personal_pending else "Add a personal task to start tracking progress"
     )
 
-    return f'''<section class="ms-dashboard">
-      <div class="ms-dash-heading">
-        <div>
-          <div class="ms-dash-eyebrow">YOUR PERSONAL COMMAND CENTER</div>
-          <h2>Dashboard <span class="ms-dash-live"><i></i> LIVE OVERVIEW</span></h2>
-          <p>A clear view of your messages, priorities and next steps.</p>
+    username = escape(current_username(request) or "there")
+    organized_count = sum(
+        int(count) for category_name, count in category_counts.items()
+        if str(category_name).lower() not in {"uncategorized", "unknown"}
+    )
+    folder_coverage = round((organized_count / total) * 100) if total else 0
+    pending_count = personal_pending + len(email_tasks)
+    folder_order = ["Study", "Hackathon", "Work", "Events", "Home"]
+    folder_icons = {"Study": "📘", "Hackathon": "💗", "Work": "💼", "Events": "📅", "Home": "🏠"}
+    folder_classes = {"Study": "study", "Hackathon": "hackathon", "Work": "work", "Events": "events", "Home": "home"}
+    max_folder = max([int(category_counts.get(k, 0)) for k in folder_order] + [1])
+    folder_rows = "".join(
+        f"<div class='ms-gl-folder-row'><span class='ms-gl-folder-icon {folder_classes[name]}'>{folder_icons[name]}</span>"
+        f"<span class='ms-gl-folder-name'>{escape(name)}</span><span class='ms-gl-track'><i class='{folder_classes[name]}' style='width:{int(category_counts.get(name, 0))/max_folder*100:.1f}%'></i></span>"
+        f"<b>{int(category_counts.get(name, 0))}</b><span class='ms-gl-chevron'>›</span></div>"
+        for name in folder_order
+    )
+    return f'''<section class="ms-dashboard ms-gl-dashboard">
+      <header class="ms-gl-header"><div><span class="ms-gl-kicker">YOUR INTELLIGENT WORKSPACE</span><h2>Welcome back, <em>{username}</em>!</h2><p>Let's get organized and stay productive today.</p></div><span class="ms-gl-live">● YOUR WORKSPACE</span></header>
+      <div class="ms-gl-grid">
+        <div class="ms-gl-left">
+          <div class="ms-gl-stat-grid">
+            <article class="ms-gl-stat mail"><div class="ms-gl-stat-icon">✉️</div><strong>{total:,}</strong><span>Total Messages</span></article>
+            <article class="ms-gl-stat organized"><div class="ms-gl-stat-icon">✓</div><strong>{organized_count:,}</strong><span>Organized</span></article>
+            <article class="ms-gl-stat coverage"><div class="ms-gl-stat-icon">◎</div><strong>{folder_coverage}%</strong><span>Folder Coverage</span></article>
+            <article class="ms-gl-stat pending"><div class="ms-gl-stat-icon">🔔</div><strong>{pending_count:,}</strong><span>Pending Tasks</span></article>
+          </div>
+          <section class="ms-gl-panel ms-gl-quick"><h3>⚡ Quick Actions</h3><div class="ms-gl-actions">
+            <button onclick="document.querySelectorAll('button.ms-nav-btn')[5]?.click()"><span>📧</span>Connect Gmail</button>
+            <button onclick="document.querySelectorAll('button.ms-nav-btn')[1]?.click()"><span>＋</span>Add Task</button>
+            <button onclick="document.querySelectorAll('button.ms-nav-btn')[7]?.click()"><span>🎓</span>Training Center</button>
+            <button onclick="document.querySelectorAll('button.ms-nav-btn')[1]?.click()"><span>🔔</span>View Reminders</button>
+          </div></section>
         </div>
-        <div class="ms-dash-date">MIND SORT <span>AI WORKSPACE</span></div>
+        <aside class="ms-gl-right">
+          <section class="ms-gl-panel ms-gl-folders"><div class="ms-gl-panel-heading"><h3>Your Folders</h3><span>View All →</span></div>{folder_rows}</section>
+          <section class="ms-gl-panel ms-gl-quote"><span class="ms-gl-quote-mark">“</span><p>A well-organized mind<br>is a more focused mind.</p><span class="ms-gl-sparkle">✦</span></section>
+        </aside>
       </div>
-
-      <div class="ms-dash-hero">
-        <div class="ms-dash-hero-copy">
-          <div class="ms-dash-eyebrow">INTELLIGENCE AT A GLANCE</div>
-          <h3>Your day, <span>in focus.</span></h3>
-          <p>MindSort keeps the important things visible, so you can spend less time sorting and more time doing.</p>
-          <div class="ms-dash-hero-foot"><span class="ms-dash-pulse"></span> Your workspace is up to date</div>
-        </div>
-        <div class="ms-dash-hero-visual" aria-hidden="true">
-          <div class="ms-dash-orbit orbit-one"></div><div class="ms-dash-orbit orbit-two"></div>
-          <div class="ms-dash-core"><span>MS</span></div>
-          <div class="ms-dash-orbit-dot"></div>
-        </div>
-        <div class="ms-dash-hero-stat"><span>MESSAGES ORGANIZED</span><strong>{total:,}</strong><small>Across your workspace</small></div>
-      </div>
-
-      <div class="ms-dash-metrics">
-        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>EMAIL TASKS</span><span class="ms-dash-icon">↗</span></div><strong>{len(email_tasks):,}</strong><small>Detected from your messages</small></article>
-        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>PERSONAL TASKS</span><span class="ms-dash-icon">◈</span></div><strong>{personal_total:,}</strong><small>{escape(task_status)}</small></article>
-        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>COMPLETED</span><span class="ms-dash-icon">✓</span></div><strong>{personal_completed:,}</strong><small>{completion_pct}% of personal tasks</small></article>
-        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>UNREAD ALERTS</span><span class="ms-dash-icon">⌁</span></div><strong>{unread:,}</strong><small>In-app notifications</small></article>
-      </div>
-
-      <div class="ms-dash-panels">
-        <article class="ms-dash-panel ms-dash-categories">
-          <div class="ms-dash-panel-head"><div><span class="ms-dash-eyebrow">INBOX BREAKDOWN</span><h3>Where your messages go</h3></div><span class="ms-dash-panel-mark">01</span></div>
-          {category_rows}
-        </article>
-        <article class="ms-dash-panel ms-dash-priorities">
-          <div class="ms-dash-panel-head"><div><span class="ms-dash-eyebrow">ATTENTION MAP</span><h3>Priority overview</h3></div><span class="ms-dash-panel-mark">02</span></div>
-          <div class="ms-dash-priority-total"><strong>{sum(int(v) for v in priority_counts.values()):,}</strong><span>messages with priority levels</span></div>
-          {priority_rows}
-        </article>
-      </div>
-
-      <div class="ms-dash-bottom">
-        <div><span class="ms-dash-eyebrow">YOUR PROGRESS</span><h3>Small steps. Clear progress.</h3><p>{escape(task_status)}.</p></div>
-        <div class="ms-dash-progress"><div class="ms-dash-progress-track"><span style="width:{completion_pct}%"></span></div><strong>{completion_pct}%</strong></div>
-      </div>
-      <div class="ms-dash-footnote">Updated when you refresh the dashboard <span>•</span> Your data remains private to your account</div>
+      <section class="ms-gl-panel ms-gl-priority"><div class="ms-gl-panel-heading"><h3>Priority Overview</h3><span>INBOX INSIGHTS</span></div><div class="ms-gl-priority-grid">{priority_rows}</div></section>
+      <div class="ms-dash-footnote">Updated when you refresh the dashboard · Your data remains private to your account</div>
     </section>'''
 
 # ============================================================
@@ -1407,6 +1399,106 @@ def decode_gmail_body(payload):
     return "\n".join(chunks).strip()
 
 
+def classify_email_batch_with_groq(entries, user_id):
+    """Batch-classify inbox items in a few API calls, with local fallback."""
+    allowed_folders = list(folders.FOLDER_RULES.keys()) + ["Uncategorized"]
+    results = {}
+    pending = []
+
+    # Personalized corrections stay highest priority and require no network call.
+    for entry in entries:
+        corrected = _user_correction_match(
+            entry.get("subject", ""), entry.get("text", ""), user_id
+        )
+        if corrected:
+            results[entry["id"]] = corrected
+        else:
+            pending.append(entry)
+
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key or not pending:
+        for entry in pending:
+            try:
+                results[entry["id"]] = _original_folder_classifier(
+                    entry["subject"], entry["text"], user_id=user_id,
+                    sender=entry.get("sender", "")
+                )
+            except Exception:
+                results[entry["id"]] = "Uncategorized"
+        return results
+
+
+    allowed_text = ", ".join(allowed_folders)
+    chunks = [pending[i:i + 12] for i in range(0, len(pending), 12)]
+
+    def _classify_chunk(chunk):
+        payload = [
+            {
+                "id": item["id"],
+                "sender": (item.get("sender", "") or "")[:160],
+                "subject": (item.get("subject", "") or "")[:260],
+                "body": (item.get("text", "") or "")[:1000],
+            }
+            for item in chunk
+        ]
+        prompt = (
+            "Classify each email into exactly one folder using its purpose and context. "
+            "Use the subject as an important signal. Return JSON only with this shape: "
+            "{\"results\":[{\"id\":\"email id\",\"folder\":\"folder name\"}]}\n"
+            f"Allowed folders: {allowed_text}\nEmails: " + json.dumps(payload, ensure_ascii=False)
+        )
+        try:
+            client = Groq(api_key=api_key, timeout=22.0, max_retries=1)
+            response = client.chat.completions.create(
+                model=GROQ_MODEL,
+                messages=[
+                    {"role": "system", "content": "You are a careful email folder classifier. Never summarize. Return valid JSON only."},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0,
+                max_completion_tokens=500,
+                response_format={"type": "json_object"},
+                reasoning_effort="low",
+            )
+            parsed = json.loads(response.choices[0].message.content or "{}")
+            chunk_map = {}
+            for row in parsed.get("results", []):
+                message_id = str(row.get("id", ""))
+                folder = str(row.get("folder", "")).strip()
+                if folder in allowed_folders:
+                    chunk_map[message_id] = folder
+            return chunk_map
+        except Exception as err:
+            print("BATCH GROQ CLASSIFICATION ERROR:", repr(err), flush=True)
+            fallback_map = {}
+            for entry in chunk:
+                try:
+                    fallback_map[entry["id"]] = _original_folder_classifier(
+                        entry["subject"], entry["text"], user_id=user_id,
+                        sender=entry.get("sender", "")
+                    )
+                except Exception:
+                    fallback_map[entry["id"]] = "Uncategorized"
+            return fallback_map
+
+    # Small number of requests in parallel; far less API overhead than one per email.
+    with ThreadPoolExecutor(max_workers=min(3, len(chunks))) as pool:
+        for chunk_map in pool.map(_classify_chunk, chunks):
+            results.update(chunk_map)
+
+    for entry in pending:
+        if entry["id"] not in results:
+            try:
+                results[entry["id"]] = _original_folder_classifier(
+                    entry["subject"], entry["text"], user_id=user_id,
+                    sender=entry.get("sender", "")
+                )
+            except Exception:
+                results[entry["id"]] = "Uncategorized"
+    return results
+
+
+
 def fetch_and_organize_gmail(
     account_slot,
     max_emails,
@@ -1507,8 +1599,10 @@ def fetch_and_organize_gmail(
                 print("GMAIL DOWNLOAD ERROR:", repr(dl_error), flush=True)
                 return None
 
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        download_started = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=min(12, max(1, len(new_ids)))) as pool:
             downloaded = list(pool.map(_download, new_ids))
+        download_seconds = time.perf_counter() - download_started
 
         entries = []
         for item in downloaded:
@@ -1543,24 +1637,16 @@ def fetch_and_organize_gmail(
                 "text": text, "content": content, "received": received,
             })
 
-        # Step 3: choose folders with Groq in parallel.
-        def _pick_folder(entry):
-            try:
-                return classify_email_folder_with_groq(
-                    entry["subject"], entry["text"],
-                    user_id=user_id, sender=entry["sender"],
-                )
-            except Exception as cls_error:
-                print("PARALLEL CLASSIFY ERROR:", repr(cls_error), flush=True)
-                return None
-
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            picked = list(pool.map(_pick_folder, entries))
-
+        # Step 3: classify in batches rather than sending one Groq request per email.
+        classify_started = time.perf_counter()
+        batch_folders = classify_email_batch_with_groq(entries, user_id)
+        classify_seconds = time.perf_counter() - classify_started
         _precomputed.map = {
-            _folder_cache_key(e["subject"], e["text"]): f
-            for e, f in zip(entries, picked) if f
+            _folder_cache_key(entry["subject"], entry["text"]):
+                batch_folders.get(entry["id"], "Uncategorized")
+            for entry in entries
         }
+
 
         # Step 4: save everything (the folder choices are now instant lookups).
         try:
@@ -1622,6 +1708,7 @@ def fetch_and_organize_gmail(
             f"- Account: **{escape(email)}**",
             f"- New messages organized: **{imported}**",
             f"- Already imported: **{skipped}**",
+            f"- Fetch time: **{download_seconds:.1f}s** · AI analysis: **{classify_seconds:.1f}s** · Total: **{time.perf_counter() - fetch_started:.1f}s**",
             "- Gmail mailbox changes: **None (read-only access)**",
             "- Summarization: **Not run. You choose what to summarize.**",
             "\n### Results",
@@ -1845,6 +1932,13 @@ def folders_show(
     )
 
 
+def current_user_hero(request: gr.Request):
+    name = escape(current_username(request).strip())
+    if not name:
+        return "<section class='ms-hero ms-night-hero'><div class='ms-hero-copy'><div class='ms-hero-kicker'>✦ YOUR INTELLIGENT WORKSPACE</div><h1>Welcome back!</h1><p>Smarter organization. Greater focus. Keep your messages, tasks and deadlines in one calm workspace.</p></div></section>"
+    return f"<section class='ms-hero ms-night-hero'><div class='ms-hero-copy'><div class='ms-hero-kicker'>✦ YOUR INTELLIGENT WORKSPACE</div><h1>Welcome back, <span class='ms-welcome-user'>{name}!</span></h1><p>Smarter organization. Greater focus. Keep your messages, tasks and deadlines in one calm workspace.</p></div></section>"
+
+
 def who_am_i(request: gr.Request):
     name = escape(current_username(request))
 
@@ -1935,7 +2029,7 @@ def training_update_summary(request: gr.Request):
 # ============================================================
 
 VISUAL_PRESETS = {
-    "violet": {"bg": "#070510", "panel": "#110c20", "accent": "#9b6bff", "accent2": "#42d9ff", "glow": "rgba(145, 82, 255, .30)"},
+    "violet": {"bg": "#070510", "panel": "#110c20", "accent": "#42b883", "accent2": "#42d9ff", "glow": "rgba(145, 82, 255, .30)"},
     "ocean": {"bg": "#06111c", "panel": "#0b1a2a", "accent": "#38bdf8", "accent2": "#818cf8", "glow": "rgba(56, 189, 248, .28)"},
     "emerald": {"bg": "#06140f", "panel": "#0b2119", "accent": "#34d399", "accent2": "#22d3ee", "glow": "rgba(52, 211, 153, .25)"},
     "sunset": {"bg": "#160b14", "panel": "#24101f", "accent": "#fb7185", "accent2": "#fbbf24", "glow": "rgba(251, 113, 133, .25)"},
@@ -1994,7 +2088,7 @@ body {
 .gradio-container input::placeholder,
 .gradio-container textarea::placeholder { color: #9c8bb7 !important; }
 .gradio-container button:not([role="tab"]) {
-    background: linear-gradient(135deg, var(--ms-accent), #5b35b6) !important;
+    background: linear-gradient(135deg, var(--ms-accent), #1a7550) !important;
     color: #fff !important;
     border: 1px solid var(--ms-accent) !important;
     box-shadow: 0 5px 20px var(--ms-glow) !important;
@@ -2080,7 +2174,7 @@ body {
     box-shadow: none !important;
 }
 .gradio-container .tabs > .tab-nav button[role="tab"]:hover {
-    background: rgba(148,103,231,.13) !important;
+    background: rgba(65,170,125,.14) !important;
     border-color: rgba(180,145,255,.16) !important;
     color: #fff !important;
     transform: translateX(3px) !important;
@@ -2235,7 +2329,7 @@ html, body, body > gradio-app, gradio-app, .gradio-container,
 .gradio-container button,
 .gradio-container button.primary,
 .gradio-container [type="button"] {
-    background-image: linear-gradient(135deg, var(--ms-accent), #5b35b6) !important;
+    background-image: linear-gradient(135deg, var(--ms-accent), #1a7550) !important;
     background-color: var(--ms-accent) !important;
     color: #ffffff !important;
     border-color: var(--ms-accent) !important;
@@ -2286,7 +2380,7 @@ html, body, body > gradio-app, gradio-app, .gradio-container,
 /* Template 3 — Premium Dark dashboard */
 .ms-dashboard { color:#f4f0ff; padding:8px 2px 18px; font-family:Inter,ui-sans-serif,system-ui,sans-serif; }
 .ms-dash-heading { display:flex; justify-content:space-between; align-items:flex-end; gap:18px; margin:8px 0 22px; }
-.ms-dash-eyebrow { color:#a98bff; font-size:10px; font-weight:800; letter-spacing:.19em; text-transform:uppercase; }
+.ms-dash-eyebrow { color:#a7e4c6; font-size:10px; font-weight:800; letter-spacing:.19em; text-transform:uppercase; }
 .ms-dash-heading h2 { margin:7px 0 5px; color:#fff; font-size:clamp(25px,3vw,34px); font-weight:750; letter-spacing:-.045em; }
 .ms-dash-heading p { margin:0; color:#a99bbf; font-size:13px; }
 .ms-dash-live { display:inline-flex; vertical-align:middle; align-items:center; gap:7px; margin-left:9px; padding:6px 9px; border:1px solid rgba(116,231,190,.22); border-radius:30px; color:#8de5c3; font-size:9px; letter-spacing:.12em; font-weight:800; }
@@ -2305,7 +2399,7 @@ html, body, body > gradio-app, gradio-app, .gradio-container,
 .ms-dash-core span { color:#fff; font-size:22px; font-weight:900; letter-spacing:-.08em; text-shadow:0 2px 12px #160b2b; }
 .ms-dash-orbit { position:absolute; width:190px; height:76px; border:1px solid rgba(193,164,255,.7); border-radius:50%; transform:rotate(-27deg); box-shadow:0 0 15px rgba(163,113,255,.12); }
 .ms-dash-orbit.orbit-two { width:158px; height:188px; transform:rotate(48deg); border-color:rgba(92,207,255,.42); }
-.ms-dash-orbit-dot { position:absolute; width:8px; height:8px; top:23px; right:25px; border-radius:50%; background:#a98bff; box-shadow:0 0 14px #a98bff; }
+.ms-dash-orbit-dot { position:absolute; width:8px; height:8px; top:23px; right:25px; border-radius:50%; background:#a7e4c6; box-shadow:0 0 14px #a7e4c6; }
 .ms-dash-hero-stat { z-index:2; margin-left:auto; min-width:155px; padding:15px 17px; border:1px solid rgba(197,173,255,.18); border-radius:15px; background:rgba(10,8,21,.42); backdrop-filter:blur(12px); }
 .ms-dash-hero-stat span,.ms-dash-hero-stat small { display:block; color:#a99bbf; font-size:9px; letter-spacing:.13em; }
 .ms-dash-hero-stat strong { display:block; color:#fff; font-size:35px; letter-spacing:-.06em; margin:3px 0; }
@@ -2343,7 +2437,7 @@ html, body, body > gradio-app, gradio-app, .gradio-container,
 .ms-dash-bottom h3 { color:#fff; font-size:14px; margin:5px 0 3px; }.ms-dash-bottom p { color:#9d90b1; font-size:10px; margin:0; }
 .ms-dash-progress { display:flex; align-items:center; gap:12px; width:min(42%,300px); }.ms-dash-progress-track { flex:1; }.ms-dash-progress-track span { display:block; height:100%; border-radius:20px; background:linear-gradient(90deg,#7851d7,#67d8bd); }.ms-dash-progress strong { color:#d8c7ff; font-size:12px; }
 .ms-dash-empty { color:#8f83a2; padding:15px 0; font-size:11px; }
-.ms-dash-footnote { text-align:center; color:#70647f; font-size:9px; margin-top:15px; }.ms-dash-footnote span { color:#a98bff; padding:0 5px; }
+.ms-dash-footnote { text-align:center; color:#70647f; font-size:9px; margin-top:15px; }.ms-dash-footnote span { color:#a7e4c6; padding:0 5px; }
 @media(max-width:850px) { .ms-dash-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }.ms-dash-panels { grid-template-columns:1fr; }.ms-dash-hero-visual { left:59%; opacity:.55; }.ms-dash-hero-copy { max-width:58%; } }
 @media(max-width:560px) { .ms-dash-heading { align-items:flex-start; }.ms-dash-date { display:none; }.ms-dash-hero { padding:23px 20px; min-height:245px; align-items:flex-start; }.ms-dash-hero-copy { max-width:100%; }.ms-dash-hero-copy p { max-width:95%; }.ms-dash-hero-visual { left:75%; top:75%; opacity:.28; }.ms-dash-hero-stat { position:absolute; right:17px; bottom:15px; min-width:115px; padding:9px 12px; }.ms-dash-hero-stat strong { font-size:24px; }.ms-dash-metrics { gap:9px; }.ms-dash-metric { padding:13px; }.ms-dash-metric strong { font-size:25px; }.ms-dash-bottom { align-items:flex-start; flex-direction:column; }.ms-dash-progress { width:100%; } }
 
@@ -2355,12 +2449,12 @@ html, body, body > gradio-app, gradio-app, .gradio-container,
    ============================================================ */
 html, body {
     min-height: 100% !important;
-    background: #030306 !important;
+    background: #04100a !important;
 }
 body {
     position: relative !important;
     isolation: isolate !important;
-    background: #030306 !important;
+    background: #04100a !important;
 }
 body::before {
     content: none !important;
@@ -2561,16 +2655,16 @@ html, body, gradio-app { background:#060713 !important; }
 body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),transparent 35%),radial-gradient(ellipse at 12% 82%,rgba(35,74,180,.16),transparent 35%),linear-gradient(135deg,#050610,#0b0b22 52%,#080713) !important; }
 .gradio-container { max-width:1600px !important; padding:18px 22px 30px !important; }
 .gradio-container .tabs { grid-template-columns:224px minmax(0,1fr) !important; gap:20px !important; }
-.gradio-container .tabs > .tab-nav { border:1px solid rgba(138,126,255,.19) !important; border-radius:23px !important; background:linear-gradient(180deg,rgba(10,13,34,.96),rgba(6,8,22,.97)) !important; box-shadow:0 22px 60px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.04) !important; backdrop-filter:blur(22px) !important; padding:17px 12px !important; }
+.gradio-container .tabs > .tab-nav { border:1px solid rgba(126,211,169,.20) !important; border-radius:23px !important; background:linear-gradient(180deg,rgba(10,13,34,.96),rgba(6,8,22,.97)) !important; box-shadow:0 22px 60px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.04) !important; backdrop-filter:blur(22px) !important; padding:17px 12px !important; }
 .gradio-container .tabs > .tab-nav::before { content:"MINDSORT AI  •  WORKSPACE" !important; color:#8c91b8 !important; letter-spacing:.15em !important; font-size:9px !important; padding:7px 12px 14px !important; }
 .gradio-container .tabs > .tab-nav button[role="tab"] { min-height:43px !important; border-radius:13px !important; color:#b6bddb !important; font-weight:650 !important; background:transparent !important; border:1px solid transparent !important; }
-.gradio-container .tabs > .tab-nav button[role="tab"][aria-selected="true"] { background:linear-gradient(100deg,rgba(117,70,225,.42),rgba(63,67,168,.18)) !important; border-color:rgba(153,121,255,.36) !important; color:#fff !important; box-shadow:inset 3px 0 #9b6bff,0 0 22px rgba(115,74,220,.12) !important; }
+.gradio-container .tabs > .tab-nav button[role="tab"][aria-selected="true"] { background:linear-gradient(100deg,rgba(25,125,82,.48),rgba(15,83,58,.22)) !important; border-color:rgba(126,211,169,.40) !important; color:#fff !important; box-shadow:inset 3px 0 #42b883,0 0 22px rgba(115,74,220,.12) !important; }
 .gradio-container .tabs > .tabitem { padding:6px 2px !important; border:none !important; background:transparent !important; }
 .ms-dashboard { padding:12px 4px 24px !important; color:#f3f3ff !important; }
 .ms-dash-heading h2 { font-size:clamp(28px,3vw,38px) !important; }
 .ms-dash-heading p { color:#aeb6d5 !important; }
 .ms-dash-hero { border-radius:23px !important; border:1px solid rgba(130,126,255,.24) !important; background:radial-gradient(ellipse at 76% 65%,rgba(100,66,229,.25),transparent 40%),linear-gradient(110deg,rgba(11,14,36,.97),rgba(16,14,45,.91) 62%,rgba(10,12,32,.96)) !important; box-shadow:0 18px 55px rgba(0,0,0,.30),inset 0 1px rgba(255,255,255,.04) !important; }
-.ms-dash-hero-copy h3 span { color:#a98bff !important; }
+.ms-dash-hero-copy h3 span { color:#a7e4c6 !important; }
 .ms-dash-metric, .ms-dash-panel, .ms-dash-bottom { border:1px solid rgba(131,128,255,.17) !important; background:linear-gradient(145deg,rgba(17,21,46,.94),rgba(9,12,29,.96)) !important; box-shadow:0 14px 35px rgba(0,0,0,.24),inset 0 1px rgba(255,255,255,.035) !important; backdrop-filter:blur(16px) !important; }
 .ms-dash-metric { border-radius:17px !important; } .ms-dash-panel { border-radius:19px !important; } .ms-dash-bottom { border-radius:18px !important; }
 .ms-dash-metric strong,.ms-dash-hero-stat strong,.ms-dash-priority-total strong,.ms-dash-priority-row b { color:#f8f8ff !important; }
@@ -2579,19 +2673,19 @@ body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),
 .ms-dash-bar-label,.ms-dash-priority-row { color:#c0c7e3 !important; } .ms-dash-track,.ms-dash-progress-track { background:rgba(235,239,255,.08) !important; }
 .ms-dash-fill { background:linear-gradient(90deg,#7650df,#b27dff) !important; } .ms-dash-fill.study { background:linear-gradient(90deg,#3d83e8,#64c5ff) !important; } .ms-dash-fill.hackathon { background:linear-gradient(90deg,#834be4,#c18cff) !important; } .ms-dash-fill.events { background:linear-gradient(90deg,#b263d5,#ef9cde) !important; } .ms-dash-fill.work { background:linear-gradient(90deg,#319b8b,#69d9bf) !important; } .ms-dash-fill.home { background:linear-gradient(90deg,#cb873c,#ffc56f) !important; }
 .ms-dash-bottom h3 { color:#f6f6ff !important; } .ms-dash-bottom p,.ms-dash-footnote,.ms-dash-empty { color:#929cbe !important; }
-.gradio-container input,.gradio-container textarea,.gradio-container select,.gradio-container [role="listbox"],.gradio-container .input-container { background:rgba(9,12,29,.92) !important; border:1px solid rgba(120,126,255,.22) !important; color:#f3f4ff !important; border-radius:12px !important; }
-.gradio-container button:not([role="tab"]) { background:linear-gradient(135deg,#7952df,#5030a6) !important; border:1px solid rgba(159,124,255,.45) !important; border-radius:12px !important; box-shadow:0 6px 22px rgba(105,69,218,.18) !important; }
+.gradio-container input,.gradio-container textarea,.gradio-container select,.gradio-container [role="listbox"],.gradio-container .input-container { background:rgba(10,25,19,.92) !important; border:1px solid rgba(120,126,255,.22) !important; color:#f3f4ff !important; border-radius:12px !important; }
+.gradio-container button:not([role="tab"]) { background:linear-gradient(135deg,#23946b,#166449) !important; border:1px solid rgba(126,211,169,.45) !important; border-radius:12px !important; box-shadow:0 6px 22px rgba(37,145,94,.18) !important; }
 .gradio-container button:not([role="tab"]):hover { filter:brightness(1.12) !important; }
 @media(max-width:900px) { .gradio-container .tabs { grid-template-columns:184px minmax(0,1fr) !important; gap:13px !important; } }
 @media(max-width:680px) { .gradio-container { padding:10px !important; } .gradio-container .tabs { display:flex !important; flex-direction:column !important; } .gradio-container .tabs > .tab-nav { position:relative !important; top:auto !important; width:100% !important; } .ms-dash-heading { flex-direction:column !important; align-items:flex-start !important; } }
 
 
 /* Radio buttons and checkboxes: clear selected state (earlier input rules hid it). */
-.gradio-container input[type="radio"], .gradio-container input[type="checkbox"] { appearance:none !important; -webkit-appearance:none !important; width:18px !important; height:18px !important; min-width:18px !important; padding:0 !important; margin:0 6px 0 0 !important; border:2px solid #8f93c9 !important; border-radius:50% !important; background:rgba(9,12,29,.92) !important; background-image:none !important; box-shadow:none !important; cursor:pointer !important; flex:0 0 18px !important; }
+.gradio-container input[type="radio"], .gradio-container input[type="checkbox"] { appearance:none !important; -webkit-appearance:none !important; width:18px !important; height:18px !important; min-width:18px !important; padding:0 !important; margin:0 6px 0 0 !important; border:2px solid #8f93c9 !important; border-radius:50% !important; background:rgba(10,25,19,.92) !important; background-image:none !important; box-shadow:none !important; cursor:pointer !important; flex:0 0 18px !important; }
 .gradio-container input[type="checkbox"] { border-radius:5px !important; }
-.gradio-container input[type="radio"]:checked { background:#ffffff !important; border-color:#ffffff !important; box-shadow:inset 0 0 0 4px #1a1340 !important; }
-.gradio-container input[type="checkbox"]:checked { background:#ffffff !important; border-color:#ffffff !important; box-shadow:inset 0 0 0 3px #1a1340 !important; }
-.gradio-container label.selected, .gradio-container label:has(input:checked) { border-color:#9b6bff !important; background:rgba(117,70,225,.30) !important; color:#fff !important; }
+.gradio-container input[type="radio"]:checked { background:#ffffff !important; border-color:#ffffff !important; box-shadow:inset 0 0 0 4px #103b29 !important; }
+.gradio-container input[type="checkbox"]:checked { background:#ffffff !important; border-color:#ffffff !important; box-shadow:inset 0 0 0 3px #103b29 !important; }
+.gradio-container label.selected, .gradio-container label:has(input:checked) { border-color:#42b883 !important; background:rgba(117,70,225,.30) !important; color:#fff !important; }
 
 /* Performance: show only the active page; drop GPU-heavy blur effects. */
 .gradio-container .ms-page { display:none !important; }
@@ -2599,13 +2693,13 @@ body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),
 .gradio-container *, .ms-night-scene { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
 /* ============ CUSTOM SIDEBAR NAV (Template 3) — replaces tab bar ============ */
 #ms-shell { display:flex !important; flex-wrap:nowrap !important; align-items:flex-start !important; gap:20px !important; width:100% !important; }
-.gradio-container #ms-sidebar { flex:0 0 224px !important; width:224px !important; min-width:224px !important; max-width:224px !important; position:sticky !important; top:16px !important; padding:17px 12px !important; gap:7px !important; border:1px solid rgba(138,126,255,.19) !important; border-radius:23px !important; background:linear-gradient(180deg,rgba(10,13,34,.96),rgba(6,8,22,.97)) !important; box-shadow:0 22px 60px rgba(0,0,0,.42), inset 0 1px rgba(255,255,255,.04) !important; backdrop-filter:blur(22px) !important; }
+.gradio-container #ms-sidebar { flex:0 0 224px !important; width:224px !important; min-width:224px !important; max-width:224px !important; position:sticky !important; top:16px !important; padding:17px 12px !important; gap:7px !important; border:1px solid rgba(126,211,169,.20) !important; border-radius:23px !important; background:linear-gradient(180deg,rgba(10,13,34,.96),rgba(6,8,22,.97)) !important; box-shadow:0 22px 60px rgba(0,0,0,.42), inset 0 1px rgba(255,255,255,.04) !important; backdrop-filter:blur(22px) !important; }
 .gradio-container #ms-content { flex:1 1 0 !important; min-width:0 !important; }
 .gradio-container #ms-sidebar .ms-brand { color:#f4f5ff; font-size:20px; font-weight:800; padding:8px 12px 4px; }
 .gradio-container #ms-sidebar .ms-nav-caption { color:#8c91b8; font-size:9px; font-weight:800; letter-spacing:.16em; padding:2px 12px 12px; }
 .gradio-container #ms-sidebar button.ms-nav-btn { width:100% !important; min-height:43px !important; justify-content:flex-start !important; text-align:left !important; padding:10px 13px !important; border-radius:13px !important; font-size:13px !important; font-weight:650 !important; white-space:normal !important; background:transparent !important; background-image:none !important; color:#b6bddb !important; border:1px solid transparent !important; box-shadow:none !important; transition:background .2s ease, transform .2s ease, color .2s ease !important; }
-.gradio-container #ms-sidebar button.ms-nav-btn:hover { background:rgba(148,103,231,.13) !important; color:#fff !important; transform:translateX(3px) !important; filter:none !important; }
-.gradio-container #ms-sidebar button.ms-nav-btn.ms-nav-active { background:linear-gradient(100deg,rgba(117,70,225,.42),rgba(63,67,168,.18)) !important; border-color:rgba(153,121,255,.36) !important; color:#fff !important; box-shadow:inset 3px 0 #9b6bff, 0 0 22px rgba(115,74,220,.12) !important; }
+.gradio-container #ms-sidebar button.ms-nav-btn:hover { background:rgba(65,170,125,.14) !important; color:#fff !important; transform:translateX(3px) !important; filter:none !important; }
+.gradio-container #ms-sidebar button.ms-nav-btn.ms-nav-active { background:linear-gradient(100deg,rgba(25,125,82,.48),rgba(15,83,58,.22)) !important; border-color:rgba(126,211,169,.40) !important; color:#fff !important; box-shadow:inset 3px 0 #42b883, 0 0 22px rgba(115,74,220,.12) !important; }
 @media (max-width:900px) { .gradio-container #ms-sidebar { flex-basis:184px !important; width:184px !important; min-width:184px !important; max-width:184px !important; } #ms-shell { gap:13px !important; } }
 @media (max-width:680px) {
   #ms-shell { gap:8px !important; }
@@ -2617,22 +2711,22 @@ body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),
 
 /* Template 3 finishing overrides: compact welcome header + selected radio feedback */
 .ms-night-scene { position:fixed !important; inset:0 !important; z-index:-2 !important; opacity:.96 !important; pointer-events:none !important; }
-.ms-night-hero { min-height:185px !important; margin:0 0 18px !important; padding:25px 28px !important; border-radius:22px !important; background:radial-gradient(ellipse at 80% 45%,rgba(134,72,235,.23),transparent 43%),linear-gradient(115deg,rgba(7,9,25,.95),rgba(12,13,34,.74)) !important; border:1px solid rgba(145,113,255,.18) !important; box-shadow:0 15px 45px rgba(0,0,0,.25) !important; }
+.ms-night-hero { min-height:185px !important; margin:0 0 18px !important; padding:25px 28px !important; border-radius:22px !important; background:radial-gradient(ellipse at 80% 45%,rgba(62,170,125,.23),transparent 43%),linear-gradient(115deg,rgba(7,9,25,.95),rgba(12,13,34,.74)) !important; border:1px solid rgba(126,211,169,.20) !important; box-shadow:0 15px 45px rgba(0,0,0,.25) !important; }
 .ms-night-hero .ms-hero-copy { max-width:70% !important; }
 .ms-night-hero h1 { font-size:clamp(25px,3vw,38px) !important; line-height:1.15 !important; margin:0 0 9px !important; }
 .ms-night-hero p { font-size:13px !important; line-height:1.6 !important; color:#b9c0dd !important; max-width:560px !important; }
-.ms-night-hero .ms-hero-kicker { font-size:10px !important; color:#b18cff !important; margin-bottom:8px !important; }
+.ms-night-hero .ms-hero-kicker { font-size:10px !important; color:#a7e4c6 !important; margin-bottom:8px !important; }
 .ms-night-hero .ms-float-card { display:none !important; }
 .gradio-container #ms-sidebar { min-height:calc(100vh - 45px) !important; }
 .gradio-container #ms-sidebar .ms-brand { padding:15px 12px 7px !important; font-size:21px !important; letter-spacing:-.02em !important; }
 .gradio-container #ms-sidebar button.ms-nav-btn { min-height:44px !important; }
 .gradio-container #ms-content { padding-top:3px !important; }
 .gradio-container .ms-page { gap:14px !important; }
-.gradio-container input[type="radio"] { appearance:none !important; -webkit-appearance:none !important; border-radius:50% !important; background:#15132d !important; border:2px solid #a7a2d5 !important; width:18px !important; height:18px !important; min-width:18px !important; display:inline-block !important; opacity:1 !important; visibility:visible !important; }
-.gradio-container input[type="radio"]:checked { background:#fff !important; border-color:#fff !important; box-shadow:inset 0 0 0 4px #211742 !important; }
+.gradio-container input[type="radio"] { appearance:none !important; -webkit-appearance:none !important; border-radius:50% !important; background:#12281e !important; border:2px solid #a7a2d5 !important; width:18px !important; height:18px !important; min-width:18px !important; display:inline-block !important; opacity:1 !important; visibility:visible !important; }
+.gradio-container input[type="radio"]:checked { background:#fff !important; border-color:#fff !important; box-shadow:inset 0 0 0 4px #103b29 !important; }
 .gradio-container [role="radio"] { border-radius:12px !important; transition:background .15s ease,border-color .15s ease,box-shadow .15s ease !important; }
-.gradio-container [role="radio"][aria-checked="true"], .gradio-container [role="radio"][data-checked="true"] { background:rgba(123,83,225,.25) !important; border:1px solid rgba(166,132,255,.65) !important; box-shadow:inset 0 0 0 1px rgba(166,132,255,.18),0 0 14px rgba(120,76,220,.12) !important; color:#fff !important; }
-.gradio-container label:has(input[type="radio"]:checked) { background:rgba(123,83,225,.25) !important; border:1px solid rgba(166,132,255,.65) !important; box-shadow:inset 0 0 0 1px rgba(166,132,255,.18) !important; border-radius:12px !important; color:#fff !important; }
+.gradio-container [role="radio"][aria-checked="true"], .gradio-container [role="radio"][data-checked="true"] { background:rgba(45,151,103,.25) !important; border:1px solid rgba(126,211,169,.65) !important; box-shadow:inset 0 0 0 1px rgba(126,211,169,.18),0 0 14px rgba(37,145,94,.12) !important; color:#fff !important; }
+.gradio-container label:has(input[type="radio"]:checked) { background:rgba(45,151,103,.25) !important; border:1px solid rgba(126,211,169,.65) !important; box-shadow:inset 0 0 0 1px rgba(126,211,169,.18) !important; border-radius:12px !important; color:#fff !important; }
 .gradio-container label:has(input[type="radio"]) { border:1px solid transparent !important; border-radius:12px !important; transition:background .15s ease,border-color .15s ease !important; }
 @media(max-width:680px) { .ms-night-hero { min-height:155px !important; padding:20px 16px !important; } .ms-night-hero .ms-hero-copy { max-width:100% !important; } }
 
@@ -2648,12 +2742,66 @@ for token, key in {
     "__ACCENT2__": "accent2", "__GLOW__": "glow"
 }.items():
     CUSTOM_CSS = CUSTOM_CSS.replace(token, ACTIVE_VISUAL[key])
+CUSTOM_CSS += r"""
+/* Emerald Glass + template 1 layout */
+:root { color-scheme:dark !important; --ms-bg:#071b13 !important; --ms-panel:rgba(20,62,45,.62) !important; --ms-accent:#35b47a !important; --ms-accent-2:#a7dfc1 !important; --ms-glow:rgba(58,177,121,.26) !important; --ms-text:#eff8f2 !important; --ms-muted:#c4d8cb !important; --ms-border:rgba(205,241,221,.24) !important; }
+html,body,.gradio-container { background:#071b13 !important; color:#eff8f2 !important; }
+body { background-image:radial-gradient(ellipse at 20% 10%,rgba(80,175,125,.28),transparent 42%),radial-gradient(ellipse at 80% 65%,rgba(175,210,190,.13),transparent 40%),linear-gradient(145deg,#071b13,#0a2b1e 58%,#06140e) !important; }
+.gradio-container { max-width:1560px !important; padding:16px clamp(10px,2vw,28px) !important; }
+.gradio-container .tabs > .tab-nav, .gradio-container #ms-sidebar { background:linear-gradient(160deg,rgba(20,68,48,.78),rgba(7,30,20,.86)) !important; border:1px solid rgba(180,231,204,.25) !important; box-shadow:0 22px 60px rgba(0,0,0,.26),inset 0 1px rgba(255,255,255,.1) !important; backdrop-filter:blur(20px) !important; }
+.gradio-container .tabs > .tab-nav button[role="tab"], .gradio-container #ms-sidebar button.ms-nav-btn { color:#d2e8dc !important; }
+.gradio-container .tabs > .tab-nav button[role="tab"][aria-selected="true"], .gradio-container #ms-sidebar button.ms-nav-btn.ms-nav-active { background:linear-gradient(100deg,rgba(31,142,91,.52),rgba(19,87,59,.35)) !important; border-color:rgba(134,222,177,.48) !important; box-shadow:inset 3px 0 #59d59b,0 8px 28px rgba(30,133,85,.18) !important; color:#fff !important; }
+.gradio-container input,.gradio-container textarea,.gradio-container select,.gradio-container [role="listbox"],.gradio-container .input-container { background:rgba(11,39,27,.72) !important; color:#f0faf4 !important; border:1px solid rgba(180,231,204,.27) !important; border-radius:13px !important; }
+.gradio-container input::placeholder,.gradio-container textarea::placeholder { color:#a8c9b7 !important; }
+.gradio-container button:not([role="tab"]) { background:linear-gradient(135deg,#35a977,#176747) !important; color:#fff !important; border:1px solid rgba(154,227,190,.42) !important; border-radius:13px !important; box-shadow:0 6px 20px rgba(25,131,82,.22) !important; }
+.gradio-container button:not([role="tab"]):hover { filter:brightness(1.12) !important; transform:translateY(-1px) !important; }
+.ms-night-hero { min-height:160px !important; margin:0 0 18px !important; padding:26px clamp(16px,3vw,30px) !important; background:linear-gradient(125deg,rgba(12,52,36,.78),rgba(30,95,64,.38)) !important; border:1px solid rgba(194,238,215,.27) !important; border-radius:24px !important; box-shadow:0 20px 50px rgba(0,0,0,.20),inset 0 1px rgba(255,255,255,.10) !important; backdrop-filter:blur(15px) !important; }
+.ms-night-hero h1 { color:#f3fbf6 !important; } .ms-night-hero p { color:#c4d9cc !important; } .ms-night-hero .ms-hero-kicker { color:#a4e3bf !important; } .ms-welcome-user { color:#8be0b3 !important; }
+.ms-night-scene { opacity:.8 !important; filter:hue-rotate(92deg) saturate(.72) brightness(.72) !important; }
+.gradio-container textarea { min-height:250px !important; line-height:1.65 !important; padding:15px 16px !important; font-size:15px !important; }
+.gradio-container input[type="radio"]:checked { background:#fff !important; border-color:#fff !important; box-shadow:inset 0 0 0 4px #125a39 !important; }
+.gradio-container [role="radio"][aria-checked="true"],.gradio-container [role="radio"][data-checked="true"],.gradio-container label:has(input[type="radio"]:checked) { background:rgba(35,145,94,.27) !important; border:1px solid rgba(145,225,185,.62) !important; color:#fff !important; }
+/* Template 1 placement: stats + folders, quick actions + quote */
+.ms-gl-dashboard { color:#f1f8f3 !important; }
+.ms-gl-header { display:flex; align-items:flex-end; justify-content:space-between; gap:20px; margin:0 0 20px; padding:8px 2px; }
+.ms-gl-header h2 { margin:5px 0 8px; font-size:clamp(25px,3vw,36px); letter-spacing:-.035em; color:#f4fbf6 !important; }
+.ms-gl-header h2 em { color:#9de1bd !important; font-style:normal; } .ms-gl-header p { margin:0; color:#c2d8ca !important; }
+.ms-gl-kicker { color:#9de1bd !important; font-size:10px; font-weight:800; letter-spacing:.16em; } .ms-gl-live { color:#9de1bd !important; font-size:10px; font-weight:700; letter-spacing:.12em; white-space:nowrap; }
+.ms-gl-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(280px,1fr); gap:16px; align-items:start; }
+.ms-gl-left,.ms-gl-right { display:flex; flex-direction:column; gap:16px; min-width:0; } .ms-gl-stat-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.ms-gl-stat,.ms-gl-panel { background:linear-gradient(145deg,rgba(44,105,76,.42),rgba(8,33,22,.58)) !important; border:1px solid rgba(194,238,215,.23) !important; border-radius:20px !important; box-shadow:0 14px 34px rgba(0,0,0,.16),inset 0 1px rgba(255,255,255,.08) !important; backdrop-filter:blur(14px); }
+.ms-gl-stat { min-height:132px; padding:15px 10px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; text-align:center; } .ms-gl-stat-icon { font-size:24px; line-height:1.2; }
+.ms-gl-stat strong { color:#f3fbf6 !important; font-size:clamp(19px,2.2vw,27px); line-height:1.1; } .ms-gl-stat span { color:#d2e8dc !important; font-size:11px; }
+.ms-gl-stat.organized .ms-gl-stat-icon { color:#55d89b; } .ms-gl-stat.coverage .ms-gl-stat-icon { color:#c1a4ff; } .ms-gl-stat.pending .ms-gl-stat-icon { color:#f8be57; }
+.ms-gl-panel { padding:16px; } .ms-gl-panel-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
+.ms-gl-panel-heading h3,.ms-gl-quick h3 { color:#f2fbf5 !important; margin:0; font-size:16px; } .ms-gl-panel-heading span { color:#9de1bd !important; font-size:11px; font-weight:700; }
+.ms-gl-folder-row { display:grid; grid-template-columns:32px minmax(58px,.8fr) minmax(60px,1fr) 28px 12px; gap:9px; align-items:center; min-height:40px; }
+.ms-gl-folder-icon { display:flex; width:29px; height:29px; align-items:center; justify-content:center; border-radius:8px; background:rgba(255,255,255,.12); font-size:16px; } .ms-gl-folder-name { color:#eff8f2 !important; font-size:12px; font-weight:600; }
+.ms-gl-track { height:7px; border-radius:20px; background:rgba(255,255,255,.10); overflow:hidden; } .ms-gl-track i { display:block; height:100%; border-radius:20px; background:linear-gradient(90deg,#3bc486,#7ee3b2); }
+.ms-gl-track i.study { background:linear-gradient(90deg,#5a9cf0,#85c5ff); } .ms-gl-track i.hackathon { background:linear-gradient(90deg,#dc66bd,#f7a2db); } .ms-gl-track i.work { background:linear-gradient(90deg,#2c9e8d,#77ddc4); } .ms-gl-track i.events { background:linear-gradient(90deg,#54c99b,#8be5bb); } .ms-gl-track i.home { background:linear-gradient(90deg,#e28b49,#ffc46c); }
+.ms-gl-folder-row b { color:#eaf7ef !important; font-size:12px; font-weight:500; text-align:right; } .ms-gl-chevron { color:#9db8a8 !important; font-size:17px; }
+.ms-gl-quick h3 { margin-bottom:13px; } .ms-gl-actions { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.ms-gl-actions button { min-height:78px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:9px 5px; background:linear-gradient(145deg,rgba(50,110,81,.48),rgba(10,38,26,.58)) !important; border:1px solid rgba(194,238,215,.18) !important; color:#eaf7ef !important; font-size:11px; font-weight:600; cursor:pointer; }
+.ms-gl-actions button span { font-size:23px; } .ms-gl-quote { min-height:115px; display:flex; align-items:center; position:relative; overflow:hidden; background:linear-gradient(130deg,rgba(32,133,86,.55),rgba(13,60,39,.44)) !important; }
+.ms-gl-quote-mark { color:#9de1bd !important; font-size:34px; line-height:1; margin-right:8px; align-self:flex-start; } .ms-gl-quote p { color:#eff8f2 !important; font-size:15px; font-style:italic; font-weight:600; line-height:1.5; margin:0; } .ms-gl-sparkle { margin-left:auto; font-size:24px; color:#b9edce !important; }
+.ms-gl-priority { margin-top:16px; } .ms-gl-priority-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 18px; } .ms-gl-priority .ms-dash-priority-row { color:#d6e9dc !important; } .ms-gl-priority .ms-dash-priority-row b { color:#f2fbf5 !important; }
+@media(max-width:1050px) { .ms-gl-grid { grid-template-columns:minmax(0,1.2fr) minmax(250px,1fr); } .ms-gl-stat-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:680px) { .ms-gl-header { align-items:flex-start; flex-direction:column; margin-bottom:12px; } .ms-gl-live { display:none; } .ms-gl-grid { grid-template-columns:1fr; gap:12px; } .ms-gl-stat-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; } .ms-gl-stat { min-height:110px; } .ms-gl-actions { grid-template-columns:repeat(2,minmax(0,1fr)); } .ms-gl-folder-row { grid-template-columns:32px minmax(70px,1fr) minmax(55px,.8fr) 26px 10px; } .ms-gl-priority-grid { grid-template-columns:1fr; } }
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after { animation:none !important; transition:none !important; } }
+"""
 
 # Gradio 6: theme and CSS are supplied when the Blocks app is mounted.
 MINDSORT_THEME = gr.themes.Base(
-    primary_hue="violet",
-    secondary_hue="purple",
-    neutral_hue="slate",
+    primary_hue="green",
+    secondary_hue="emerald",
+    neutral_hue="gray",
+)
+
+# Gradio 6: theme and CSS are supplied when the Blocks app is mounted.
+MINDSORT_THEME = gr.themes.Base(
+    primary_hue="green",
+    secondary_hue="emerald",
+    neutral_hue="gray",
 )
 
 MS_NAV_LABELS = ['📝 Summarize', '📋 Tasks', '🔍 Search', '📊 Dashboard', '📥 Export', '🔗 Connections', '✉️ Mail', '🧠 Training Center', '🧪 Testing', '🚀 Deployment']
@@ -2667,10 +2815,10 @@ with gr.Blocks(
 <svg viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
  <defs>
   <linearGradient id="forestSky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#020205"/><stop offset=".48" stop-color="#10091c"/><stop offset=".78" stop-color="#1c0d2d"/><stop offset="1" stop-color="#08050f"/></linearGradient>
-  <radialGradient id="purpleHaze"><stop stop-color="#7133a2" stop-opacity=".38"/><stop offset=".55" stop-color="#35134e" stop-opacity=".16"/><stop offset="1" stop-color="#090510" stop-opacity="0"/></radialGradient>
-  <linearGradient id="hillBack" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#241333"/><stop offset="1" stop-color="#0c0814"/></linearGradient>
-  <linearGradient id="hillMid" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#180d25"/><stop offset="1" stop-color="#07060d"/></linearGradient>
-  <linearGradient id="hillFront" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#100a19"/><stop offset="1" stop-color="#030306"/></linearGradient>
+  <radialGradient id="purpleHaze"><stop stop-color="#2c8065" stop-opacity=".38"/><stop offset=".55" stop-color="#174b3a" stop-opacity=".16"/><stop offset="1" stop-color="#07140f" stop-opacity="0"/></radialGradient>
+  <linearGradient id="hillBack" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#183d32"/><stop offset="1" stop-color="#081c15"/></linearGradient>
+  <linearGradient id="hillMid" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#123126"/><stop offset="1" stop-color="#06140d"/></linearGradient>
+  <linearGradient id="hillFront" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#0b1f16"/><stop offset="1" stop-color="#04100a"/></linearGradient>
   <filter id="mistBlur"><feGaussianBlur stdDeviation="28"/></filter>
   <g id="pine"><path d="M0 0 L-28 62 H-13 L-42 112 H-17 L-53 170 H53 L17 112 H42 L13 62 H28Z" fill="#08070e"/><path d="M0 10 L-20 63 H-8 L-30 110 H-10 L-38 159 H0Z" fill="#21102d" opacity=".72"/><rect x="-4" y="160" width="8" height="30" fill="#050408"/></g>
  </defs>
@@ -2686,12 +2834,12 @@ with gr.Blocks(
  </g>
  <g opacity=".75"><use href="#pine" transform="translate(0 760) scale(2.1)"/><use href="#pine" transform="translate(210 760) scale(1.85)"/><use href="#pine" transform="translate(390 790) scale(1.75)"/><use href="#pine" transform="translate(650 775) scale(1.9)"/><use href="#pine" transform="translate(890 760) scale(2.05)"/><use href="#pine" transform="translate(1130 785) scale(1.8)"/><use href="#pine" transform="translate(1390 760) scale(2.05)"/><use href="#pine" transform="translate(1640 785) scale(1.85)"/><use href="#pine" transform="translate(1900 755) scale(2.05)"/></g>
  <g fill="none" stroke="#8e4eb5" stroke-width="3" opacity=".15" filter="url(#mistBlur)"><path d="M0 690 Q480 610 930 690 T1920 670"/><path d="M0 820 Q500 740 980 815 T1920 790"/></g>
- <path d="M0 980 Q260 900 500 950 T980 930 T1450 955 T1920 900 V1080 H0Z" fill="#030306" opacity=".85"/>
+ <path d="M0 980 Q260 900 500 950 T980 930 T1450 955 T1920 900 V1080 H0Z" fill="#04100a" opacity=".85"/>
  <!-- Template 3 inspired moon + seated silhouette on the right horizon -->
  <g opacity=".76">
-   <circle cx="1510" cy="465" r="150" fill="#6e35bb" opacity=".12"/>
-   <circle cx="1510" cy="465" r="124" fill="none" stroke="#9b56e9" stroke-width="3" opacity=".6"/>
-   <circle cx="1510" cy="465" r="112" fill="none" stroke="#d1a7ff" stroke-width="1.4" opacity=".4"/>
+   <circle cx="1510" cy="465" r="150" fill="#38a77c" opacity=".12"/>
+   <circle cx="1510" cy="465" r="124" fill="none" stroke="#8ad7b5" stroke-width="3" opacity=".6"/>
+   <circle cx="1510" cy="465" r="112" fill="none" stroke="#d5f1df" stroke-width="1.4" opacity=".4"/>
    <circle cx="1510" cy="465" r="104" fill="#281347" opacity=".35"/>
  </g>
  <g fill="#030307" opacity=".98">
@@ -2704,14 +2852,10 @@ with gr.Blocks(
  </g>
 </svg>
 </div>
-<section class="ms-hero ms-night-hero">
-  <div class="ms-hero-copy">
-    <div class="ms-hero-kicker">✦ YOUR INTELLIGENT WORKSPACE</div>
-    <h1>Welcome back,<br><span style="color:#a98bff">Vetrivel!</span></h1>
-    <p>Smarter organization. Greater focus. Keep your messages, tasks and deadlines in one calm workspace.</p>
-  </div>
-</section>
+
 """)
+
+    hero_greeting = gr.HTML(value="<section class='ms-hero ms-night-hero'><div class='ms-hero-copy'><div class='ms-hero-kicker'>✦ YOUR INTELLIGENT WORKSPACE</div><h1>Welcome back!</h1><p>Smarter organization. Greater focus. Keep your messages, tasks and deadlines in one calm workspace.</p></div></section>")
 
     who_md = gr.Markdown()
 
@@ -2739,8 +2883,8 @@ with gr.Blocks(
                 message = gr.Textbox(
                     label="Paste your text here",
                     placeholder="Paste the full email or message...",
-                    lines=8,
-                    max_lines=15,
+                    lines=12,
+                    max_lines=24,
                     max_length=MAX_MESSAGE_LENGTH,
                 )
 
@@ -3234,6 +3378,11 @@ Your training examples are private to your account.
         who_am_i,
         inputs=None,
         outputs=who_md,
+    )
+    app.load(
+        current_user_hero,
+        inputs=None,
+        outputs=hero_greeting,
     )
 
     # Generate any reminders that became due while the app was closed.
