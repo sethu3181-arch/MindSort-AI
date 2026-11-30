@@ -23,6 +23,7 @@
 
 import base64
 import hashlib
+import html
 import json
 import os
 import re
@@ -50,6 +51,13 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
 from starlette.middleware.sessions import SessionMiddleware
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 
 import mindsort_auth as auth
 import mindsort_folders as folders
@@ -2175,6 +2183,135 @@ def training_select_card(card_id, request: gr.Request):
     return folders.get_training_card(user_id, card_id)
 
 
+def export_selected_email_pdf(card_id, request: gr.Request):
+    """Export exactly one selected email, scoped to the signed-in user."""
+    user_id = current_user_id(request)
+    if not user_id:
+        return None, LOGIN_AGAIN
+
+    if not card_id:
+        return None, "Please select an email first."
+
+    try:
+        card_id = int(card_id)
+    except (TypeError, ValueError, OverflowError):
+        return None, "Please select a valid email."
+
+    # Join through the selected folder card's provider IDs. This ensures the
+    # export contains only the chosen email and never another user's data.
+    df = read_df(
+        """
+        SELECT
+            f.subject, f.sender, f.folder, f.received_at,
+            f.search_text, f.key_points, f.gmail_account,
+            m.message, m.category, m.priority, m.deadline, m.created_at
+        FROM folder_cards AS f
+        LEFT JOIN messages AS m
+          ON m.user_id = f.user_id
+         AND m.gmail_account = f.gmail_account
+         AND m.gmail_message_id = f.gmail_message_id
+        WHERE f.id = %s AND f.user_id = %s
+        ORDER BY m.id DESC
+        LIMIT 1
+        """,
+        (card_id, user_id),
+    )
+
+    if df.empty:
+        return None, "Email not found in your account."
+
+    row = df.iloc[0]
+    def pdf_value(value, fallback):
+        try:
+            if value is None or pd.isna(value):
+                return fallback
+        except (TypeError, ValueError):
+            pass
+        text_value = str(value).strip()
+        return text_value if text_value else fallback
+
+    subject = pdf_value(row.get("subject"), "(No subject)")
+    sender = pdf_value(row.get("sender"), "Unknown sender")
+    folder_name = pdf_value(row.get("folder"), "Uncategorized")
+    received_at = pdf_value(row.get("received_at"), pdf_value(row.get("created_at"), "Not available"))
+    category_name = pdf_value(row.get("category"), folder_name)
+    priority = pdf_value(row.get("priority"), "Normal")
+    deadline = pdf_value(row.get("deadline"), "Not specified")
+
+    raw_body = row.get("message")
+    raw_body = pdf_value(raw_body, pdf_value(row.get("search_text"), pdf_value(row.get("key_points"), "Email content is not available.")))
+    raw_body = str(raw_body)
+
+    # Convert HTML email fragments to readable plain text for the PDF.
+    body = re.sub(r"(?is)<(script|style)\b.*?>.*?</\1>", " ", raw_body)
+    body = re.sub(r"(?i)<\s*br\s*/?\s*>|</\s*(p|div|tr|li|h[1-6])\s*>", "\n", body)
+    body = re.sub(r"<[^>]+>", " ", body)
+    body = html.unescape(body)
+    body = re.sub(r"[ \t]+", " ", body)
+    body = re.sub(r"\n[ \t]+", "\n", body).strip()
+
+    safe_subject = re.sub(r"[^A-Za-z0-9._-]+", "_", subject).strip("._-")[:70] or "email"
+    temp = tempfile.NamedTemporaryFile(
+        prefix=f"mindsort_email_{card_id}_",
+        suffix=f"_{safe_subject}.pdf",
+        delete=False,
+    )
+    pdf_path = temp.name
+    temp.close()
+
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "MindSortTitle", parent=styles["Title"], fontName="Helvetica-Bold",
+        fontSize=17, leading=22, textColor=colors.HexColor("#145c46"),
+        alignment=TA_LEFT, spaceAfter=10,
+    )
+    body_style = ParagraphStyle(
+        "MindSortBody", parent=styles["BodyText"], fontName="Helvetica",
+        fontSize=9, leading=13, spaceAfter=5, wordWrap="CJK",
+    )
+    meta_style = ParagraphStyle(
+        "MindSortMeta", parent=styles["BodyText"], fontSize=9, leading=13,
+    )
+
+    story = [Paragraph(escape(subject), title_style)]
+    metadata = [
+        [Paragraph("<b>From</b>", meta_style), Paragraph(escape(sender), meta_style)],
+        [Paragraph("<b>Date</b>", meta_style), Paragraph(escape(received_at), meta_style)],
+        [Paragraph("<b>Folder</b>", meta_style), Paragraph(escape(folder_name), meta_style)],
+        [Paragraph("<b>Category</b>", meta_style), Paragraph(escape(category_name), meta_style)],
+        [Paragraph("<b>Priority</b>", meta_style), Paragraph(escape(priority), meta_style)],
+        [Paragraph("<b>Deadline</b>", meta_style), Paragraph(escape(deadline), meta_style)],
+    ]
+    meta_table = Table(metadata, colWidths=[27 * mm, 145 * mm], hAlign="LEFT")
+    meta_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#eaf3ef")),
+        ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#24352f")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd9d2")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#d8e2dc")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.extend([meta_table, Spacer(1, 12), Paragraph("Email content", styles["Heading2"])])
+
+    # Paragraph handles wrapping and page breaks; escape all source text first.
+    for block in re.split(r"\n\s*\n", body):
+        block = block.strip()
+        if block:
+            safe_block = escape(block).replace("\n", "<br/>")
+            story.append(Paragraph(safe_block, body_style))
+
+    doc = SimpleDocTemplate(
+        pdf_path, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
+        topMargin=18 * mm, bottomMargin=18 * mm,
+        title=subject, author="MindSort AI",
+    )
+    doc.build(story)
+    return pdf_path, "PDF created for the selected email only."
+
+
 def training_save_correction(
     card_id,
     target_folder,
@@ -2971,6 +3108,17 @@ Your training examples are private to your account.
                     "Refresh your emails to begin."
                 )
 
+                with gr.Row():
+                    training_pdf_button = gr.Button("Export This Email as PDF")
+                    training_pdf_file = gr.File(label="Selected email PDF")
+                training_pdf_status = gr.Markdown()
+
+                training_pdf_button.click(
+                    export_selected_email_pdf,
+                    inputs=training_email,
+                    outputs=[training_pdf_file, training_pdf_status],
+                )
+
                 training_email.change(
                     training_select_card,
                     inputs=training_email,
@@ -3165,3 +3313,4 @@ if __name__ == "__main__":
         proxy_headers=True,
         forwarded_allow_ips="*",
     )
+    
