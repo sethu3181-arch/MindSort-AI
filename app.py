@@ -22,6 +22,7 @@
 # ============================================================
 
 import base64
+import json
 import os
 import re
 import secrets
@@ -179,9 +180,19 @@ def setup_database():
         conn.close()
 
 
-setup_database()
-auth.init(connect_db)
-folders.init(connect_db)
+print("STARTUP: connecting to database...", flush=True)
+try:
+    setup_database()
+    print("STARTUP: setup_database OK", flush=True)
+    auth.init(connect_db)
+    print("STARTUP: auth.init OK", flush=True)
+    folders.init(connect_db)
+    print("STARTUP: folders.init OK", flush=True)
+except Exception as startup_error:
+    import traceback
+    print("STARTUP FAILED:", repr(startup_error), flush=True)
+    traceback.print_exc()
+    raise
 
 
 # ============================================================
@@ -1077,22 +1088,20 @@ def dashboard(request: gr.Request):
         "Study": "study", "Hackathon": "hackathon", "Events": "events",
         "Work": "work", "Home": "home", "Uncategorized": "uncategorized",
     }
-    CAT_EMOJI = {"Study": "📚", "Hackathon": "🏆", "Events": "🎉", "Work": "💼", "Home": "🏠", "Uncategorized": "🗂️"}
     max_category = max(category_counts.values(), default=1)
     category_rows = "".join(
         "<div class='ms-dash-bar-row'>"
-        f"<div class='ms-dash-bar-label'><span>{CAT_EMOJI.get(str(name), '📁')} {escape(str(name))}</span><b>{int(count)}</b></div>"
+        f"<div class='ms-dash-bar-label'><span>{escape(str(name))}</span><b>{int(count)}</b></div>"
         f"<div class='ms-dash-track'><span class='ms-dash-fill {category_colors.get(str(name), 'other')} ' style='width:{(int(count) / max_category) * 100:.1f}%'></span></div>"
         "</div>"
         for name, count in sorted(category_counts.items(), key=lambda item: (-item[1], str(item[0])))
     ) or "<div class='ms-dash-empty'>Your category insights will appear here after messages are organized.</div>"
 
-    PRI_EMOJI = {"High": "🔴", "Medium": "🟠", "Low": "🟢", "Normal": "🔵"}
     priority_order = [("High", "high"), ("Medium", "medium"), ("Low", "low"), ("Normal", "normal")]
     priority_rows = "".join(
         "<div class='ms-dash-priority-row'>"
         f"<span class='ms-priority-dot {css_class}'></span>"
-        f"<span>{PRI_EMOJI.get(label, '•')} {label}</span><b>{int(priority_counts.get(label, 0))}</b></div>"
+        f"<span>{label}</span><b>{int(priority_counts.get(label, 0))}</b></div>"
         for label, css_class in priority_order
     )
     if not priority_counts:
@@ -1107,9 +1116,11 @@ def dashboard(request: gr.Request):
     return f'''<section class="ms-dashboard">
       <div class="ms-dash-heading">
         <div>
-          <h2>Welcome back!</h2>
-          <p>Smarter organization. Greater focus.</p>
+          <div class="ms-dash-eyebrow">YOUR PERSONAL COMMAND CENTER</div>
+          <h2>Dashboard <span class="ms-dash-live"><i></i> LIVE OVERVIEW</span></h2>
+          <p>A clear view of your messages, priorities and next steps.</p>
         </div>
+        <div class="ms-dash-date">MIND SORT <span>AI WORKSPACE</span></div>
       </div>
 
       <div class="ms-dash-hero">
@@ -1120,25 +1131,27 @@ def dashboard(request: gr.Request):
           <div class="ms-dash-hero-foot"><span class="ms-dash-pulse"></span> Your workspace is up to date</div>
         </div>
         <div class="ms-dash-hero-visual" aria-hidden="true">
-<svg viewBox="0 0 900 400" preserveAspectRatio="xMaxYMid slice" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="dRing" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#7c3aed"/><stop offset=".5" stop-color="#e879f9"/><stop offset="1" stop-color="#60a5fa"/></linearGradient><radialGradient id="dPl" cx=".55" cy=".35" r=".7"><stop stop-color="#241257"/><stop offset="1" stop-color="#07050f"/></radialGradient><linearGradient id="dRock" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#120a2e"/><stop offset="1" stop-color="#05040a"/></linearGradient></defs><g fill="#a5b4fc" opacity=".7"><circle cx="420" cy="40" r="1.5"/><circle cx="520" cy="90" r="1.2"/><circle cx="700" cy="30" r="1.6"/><circle cx="840" cy="70" r="1.3"/><circle cx="470" cy="180" r="1.2"/><circle cx="880" cy="190" r="1.4"/></g><circle cx="640" cy="230" r="205" fill="url(#dPl)"/><circle cx="640" cy="230" r="208" fill="none" stroke="url(#dRing)" stroke-width="26" opacity=".10"/><circle cx="640" cy="230" r="206" fill="none" stroke="url(#dRing)" stroke-width="10" opacity=".28"/><circle cx="640" cy="230" r="205" fill="none" stroke="url(#dRing)" stroke-width="3"/><ellipse cx="640" cy="400" rx="420" ry="60" fill="#7c3aed" opacity=".22"/><path d="M360 400 430 340 500 350 560 300 640 300 700 330 780 310 900 330V400Z" fill="url(#dRock)"/><path d="M560 300 640 300 700 330" fill="none" stroke="#8b5cf6" stroke-width="2" opacity=".8"/><g fill="#04030a"><circle cx="624" cy="262" r="8"/><path d="M614 272 636 272 646 296 628 300 616 300 604 296Z"/><path d="M628 296 660 300 664 312 636 310Z"/><path d="M606 296 626 298 622 312 604 308Z"/><path d="M636 276 652 290 648 294 632 282Z"/></g></svg>
+          <div class="ms-dash-orbit orbit-one"></div><div class="ms-dash-orbit orbit-two"></div>
+          <div class="ms-dash-core"><span>MS</span></div>
+          <div class="ms-dash-orbit-dot"></div>
         </div>
-        <div class="ms-dash-hero-stat"><span>📨 MESSAGES ORGANIZED</span><strong>{total:,}</strong><small>Across your workspace</small></div>
+        <div class="ms-dash-hero-stat"><span>MESSAGES ORGANIZED</span><strong>{total:,}</strong><small>Across your workspace</small></div>
       </div>
 
       <div class="ms-dash-metrics">
-        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span class="ms-dash-icon">📧</span></div><strong>{len(email_tasks):,}</strong><em class="ms-dash-lbl">Email tasks</em><small>Detected from your messages</small></article>
-        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span class="ms-dash-icon">📋</span></div><strong>{personal_total:,}</strong><em class="ms-dash-lbl">Personal tasks</em><small>{escape(task_status)}</small></article>
-        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span class="ms-dash-icon">✅</span></div><strong>{personal_completed:,}</strong><em class="ms-dash-lbl">Completed</em><small>{completion_pct}% of personal tasks</small></article>
-        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span class="ms-dash-icon">🔔</span></div><strong>{unread:,}</strong><em class="ms-dash-lbl">Unread alerts</em><small>In-app notifications</small></article>
+        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>EMAIL TASKS</span><span class="ms-dash-icon">↗</span></div><strong>{len(email_tasks):,}</strong><small>Detected from your messages</small></article>
+        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>PERSONAL TASKS</span><span class="ms-dash-icon">◈</span></div><strong>{personal_total:,}</strong><small>{escape(task_status)}</small></article>
+        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>COMPLETED</span><span class="ms-dash-icon">✓</span></div><strong>{personal_completed:,}</strong><small>{completion_pct}% of personal tasks</small></article>
+        <article class="ms-dash-metric"><div class="ms-dash-metric-top"><span>UNREAD ALERTS</span><span class="ms-dash-icon">⌁</span></div><strong>{unread:,}</strong><small>In-app notifications</small></article>
       </div>
 
       <div class="ms-dash-panels">
         <article class="ms-dash-panel ms-dash-categories">
-          <div class="ms-dash-panel-head"><div><span class="ms-dash-eyebrow">📥 INBOX BREAKDOWN</span><h3>Where your messages go</h3></div><span class="ms-dash-panel-mark">01</span></div>
+          <div class="ms-dash-panel-head"><div><span class="ms-dash-eyebrow">INBOX BREAKDOWN</span><h3>Where your messages go</h3></div><span class="ms-dash-panel-mark">01</span></div>
           {category_rows}
         </article>
         <article class="ms-dash-panel ms-dash-priorities">
-          <div class="ms-dash-panel-head"><div><span class="ms-dash-eyebrow">🎯 ATTENTION MAP</span><h3>Priority overview</h3></div><span class="ms-dash-panel-mark">02</span></div>
+          <div class="ms-dash-panel-head"><div><span class="ms-dash-eyebrow">ATTENTION MAP</span><h3>Priority overview</h3></div><span class="ms-dash-panel-mark">02</span></div>
           <div class="ms-dash-priority-total"><strong>{sum(int(v) for v in priority_counts.values()):,}</strong><span>messages with priority levels</span></div>
           {priority_rows}
         </article>
@@ -2495,68 +2508,6 @@ body { background-image:radial-gradient(ellipse at 75% 16%,rgba(110,64,220,.24),
 @media(max-width:900px) { .gradio-container .tabs { grid-template-columns:184px minmax(0,1fr) !important; gap:13px !important; } }
 @media(max-width:680px) { .gradio-container { padding:10px !important; } .gradio-container .tabs { display:flex !important; flex-direction:column !important; } .gradio-container .tabs > .tab-nav { position:relative !important; top:auto !important; width:100% !important; } .ms-dash-heading { flex-direction:column !important; align-items:flex-start !important; } }
 
-
-/* ============================================================
-   SAME LAYOUT ON LAPTOP AND MOBILE — left sidebar stays on phones.
-   Overrides every earlier phone rule that turned the sidebar into
-   a stacked / horizontal list. Appearance only.
-   ============================================================ */
-.gradio-container .tabs {
-  display: grid !important; grid-template-columns: 224px minmax(0,1fr) !important;
-  align-items: start !important; gap: 20px !important;
-}
-.gradio-container .tabs > .tab-nav {
-  display: flex !important; flex-direction: column !important; flex-wrap: nowrap !important;
-  align-items: stretch !important; position: sticky !important; top: 16px !important;
-  width: 100% !important; overflow: visible !important;
-}
-.gradio-container .tabs > .tab-nav::before { display: block !important; content: "MINDSORT AI  •  WORKSPACE" !important; }
-.gradio-container .tabs > .tab-nav button[role="tab"] {
-  flex: 0 0 auto !important; width: 100% !important; justify-content: flex-start !important;
-  text-align: left !important; white-space: normal !important; border-radius: 13px !important;
-}
-@media (max-width: 900px) {
-  .gradio-container .tabs { grid-template-columns: 184px minmax(0,1fr) !important; gap: 13px !important; }
-}
-@media (max-width: 680px) {
-  .gradio-container { padding: 8px !important; max-width: 100% !important; }
-  .gradio-container .tabs { display: grid !important; grid-template-columns: 118px minmax(0,1fr) !important; gap: 8px !important; }
-  .gradio-container .tabs > .tab-nav {
-    display: flex !important; flex-direction: column !important; position: sticky !important;
-    top: 8px !important; width: 100% !important; padding: 10px 6px !important;
-    overflow: visible !important; border-radius: 18px !important;
-  }
-  .gradio-container .tabs > .tab-nav::before { font-size: 7px !important; padding: 4px 6px 10px !important; letter-spacing: .08em !important; }
-  .gradio-container .tabs > .tab-nav button[role="tab"] {
-    width: 100% !important; min-height: 40px !important; padding: 8px 8px !important;
-    font-size: 11px !important; line-height: 1.2 !important; white-space: normal !important;
-    justify-content: flex-start !important; text-align: left !important;
-  }
-  .gradio-container .tabs > .tabitem { padding: 2px 0 !important; min-width: 0 !important; }
-  .gradio-container .block, .gradio-container .form { min-width: 0 !important; }
-  .gradio-container table { display: block !important; overflow-x: auto !important; }
-}
-
-/* ============ EXACT TEMPLATE 3 LOOK (appearance only) ============ */
-.ms-night-hero, .ms-hero.ms-night-hero { display:none !important; }
-.gradio-container .tabs > .tab-nav::before { content:"🧠  MindSort AI" !important; font-size:20px !important; font-weight:800 !important; letter-spacing:0 !important; color:#f4f5ff !important; padding:8px 12px 18px !important; }
-.ms-dash-heading { margin:6px 0 18px !important; }
-.ms-dash-heading h2 { font-size:clamp(28px,3.2vw,40px) !important; font-weight:800 !important; letter-spacing:-.02em !important; }
-.ms-dash-hero { display:block !important; position:relative !important; min-height:330px !important; padding:30px 34px !important; background:linear-gradient(120deg,rgba(11,14,36,.96),rgba(18,12,48,.92) 60%,rgba(40,18,96,.85)) !important; }
-.ms-dash-hero-copy { max-width:46% !important; position:relative; z-index:3; }
-.ms-dash-hero-copy .ms-dash-eyebrow { display:none !important; }
-.ms-dash-hero-visual { position:absolute !important; inset:0 0 0 auto !important; width:66% !important; height:100% !important; left:auto !important; top:0 !important; transform:none !important; opacity:1 !important; display:block !important; z-index:1 !important; }
-.ms-dash-hero-visual svg { width:100%; height:100%; display:block; }
-.ms-dash-hero-stat { position:absolute !important; left:34px !important; bottom:26px !important; right:auto !important; margin:0 !important; z-index:3 !important; }
-.ms-dash-metrics { grid-template-columns:repeat(4,minmax(0,1fr)) !important; gap:16px !important; margin:-6px 0 18px !important; }
-.ms-dash-metric { display:flex !important; flex-direction:column !important; align-items:center !important; text-align:center !important; padding:20px 12px 16px !important; border-radius:20px !important; }
-.ms-dash-metric-top { justify-content:center !important; margin:0 0 6px !important; }
-.ms-dash-metric .ms-dash-icon { background:none !important; border:none !important; font-size:34px !important; width:auto !important; height:auto !important; line-height:1 !important; }
-.ms-dash-metric strong { font-size:34px !important; line-height:1.1 !important; }
-.ms-dash-metric .ms-dash-lbl { font-style:normal; font-size:14px; color:#c0c7e3; font-weight:600; margin-top:2px; }
-.ms-dash-metric small { color:#8f98bd !important; font-size:11px !important; margin-top:4px; }
-@media(max-width:850px) { .ms-dash-metrics { grid-template-columns:repeat(2,minmax(0,1fr)) !important; } .ms-dash-hero-copy { max-width:60% !important; } }
-@media(max-width:680px) { .gradio-container .tabs > .tab-nav::before { font-size:13px !important; padding:6px 6px 12px !important; letter-spacing:0 !important; } .ms-dash-hero { min-height:300px !important; padding:20px 16px !important; } .ms-dash-hero-copy { max-width:100% !important; } .ms-dash-hero-visual { width:100% !important; opacity:.55 !important; } .ms-dash-hero-stat { left:16px !important; bottom:14px !important; } }
 """
 for token, key in {
     "__BG__": "bg", "__PANEL__": "panel", "__ACCENT__": "accent",
@@ -2577,11 +2528,34 @@ with gr.Blocks(
 
     gr.HTML(r"""
 <div class="ms-night-scene" aria-hidden="true">
-<svg viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="msSky" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#050610"/><stop offset=".55" stop-color="#0b0b22"/><stop offset="1" stop-color="#080713"/></linearGradient><radialGradient id="msH1"><stop stop-color="#6e40dc" stop-opacity=".30"/><stop offset="1" stop-color="#6e40dc" stop-opacity="0"/></radialGradient><radialGradient id="msH2"><stop stop-color="#234ab4" stop-opacity=".22"/><stop offset="1" stop-color="#234ab4" stop-opacity="0"/></radialGradient></defs><rect width="1920" height="1080" fill="url(#msSky)"/><ellipse cx="1450" cy="230" rx="700" ry="380" fill="url(#msH1)"/><ellipse cx="260" cy="900" rx="650" ry="330" fill="url(#msH2)"/><g fill="#a5b4fc" opacity=".6"><circle cx="120" cy="110" r="2"/><circle cx="260" cy="230" r="1.5"/><circle cx="430" cy="90" r="1.8"/><circle cx="620" cy="190" r="1.3"/><circle cx="800" cy="80" r="2"/><circle cx="980" cy="210" r="1.4"/><circle cx="1180" cy="120" r="1.8"/><circle cx="1500" cy="70" r="1.7"/><circle cx="1700" cy="150" r="1.4"/><circle cx="1840" cy="260" r="1.8"/><circle cx="90" cy="380" r="1.3"/><circle cx="520" cy="330" r="1.4"/><circle cx="880" cy="340" r="1.4"/><circle cx="1800" cy="430" r="1.6"/><circle cx="300" cy="640" r="1.5"/><circle cx="700" cy="720" r="1.3"/><circle cx="1100" cy="600" r="1.6"/><circle cx="1450" cy="520" r="1.4"/></g></svg>
+<svg viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+  <linearGradient id="forestSky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#020205"/><stop offset=".48" stop-color="#10091c"/><stop offset=".78" stop-color="#1c0d2d"/><stop offset="1" stop-color="#08050f"/></linearGradient>
+  <radialGradient id="purpleHaze"><stop stop-color="#7133a2" stop-opacity=".38"/><stop offset=".55" stop-color="#35134e" stop-opacity=".16"/><stop offset="1" stop-color="#090510" stop-opacity="0"/></radialGradient>
+  <linearGradient id="hillBack" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#241333"/><stop offset="1" stop-color="#0c0814"/></linearGradient>
+  <linearGradient id="hillMid" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#180d25"/><stop offset="1" stop-color="#07060d"/></linearGradient>
+  <linearGradient id="hillFront" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#100a19"/><stop offset="1" stop-color="#030306"/></linearGradient>
+  <filter id="mistBlur"><feGaussianBlur stdDeviation="28"/></filter>
+  <g id="pine"><path d="M0 0 L-28 62 H-13 L-42 112 H-17 L-53 170 H53 L17 112 H42 L13 62 H28Z" fill="#08070e"/><path d="M0 10 L-20 63 H-8 L-30 110 H-10 L-38 159 H0Z" fill="#21102d" opacity=".72"/><rect x="-4" y="160" width="8" height="30" fill="#050408"/></g>
+ </defs>
+ <rect width="1920" height="1080" fill="url(#forestSky)"/>
+ <ellipse cx="1050" cy="490" rx="680" ry="280" fill="url(#purpleHaze)"/>
+ <g fill="#e9dfff" opacity=".72"><circle cx="120" cy="115" r="2"/><circle cx="240" cy="220" r="1.5"/><circle cx="370" cy="95" r="1.8"/><circle cx="520" cy="180" r="1.3"/><circle cx="690" cy="80" r="2"/><circle cx="820" cy="210" r="1.3"/><circle cx="980" cy="105" r="1.8"/><circle cx="1110" cy="170" r="1.4"/><circle cx="1280" cy="78" r="1.7"/><circle cx="1450" cy="155" r="1.3"/><circle cx="1690" cy="100" r="1.8"/><circle cx="1800" cy="250" r="1.4"/><circle cx="90" cy="360" r="1.3"/><circle cx="420" cy="310" r="1.4"/><circle cx="740" cy="330" r="1.4"/><circle cx="1530" cy="330" r="1.5"/><circle cx="1770" cy="390" r="1.6"/></g>
+ <g fill="#a76bda" opacity=".62"><circle cx="300" cy="150" r="2.5"/><circle cx="900" cy="160" r="2"/><circle cx="1340" cy="130" r="2.5"/><circle cx="1630" cy="310" r="2"/></g>
+ <path d="M0 660 Q180 570 390 635 T790 610 Q1030 545 1260 620 T1640 600 Q1810 570 1920 620 V1080 H0Z" fill="url(#hillBack)"/>
+ <path d="M0 760 Q230 650 460 710 Q690 770 900 680 Q1130 590 1350 700 Q1600 790 1920 650 V1080 H0Z" fill="url(#hillMid)"/>
+ <path d="M0 875 Q260 730 500 810 Q760 900 1010 780 Q1280 650 1510 790 Q1730 900 1920 790 V1080 H0Z" fill="url(#hillFront)"/>
+ <g opacity=".92">
+  <use href="#pine" transform="translate(55 590) scale(1.55)"/><use href="#pine" transform="translate(155 635) scale(1.15)"/><use href="#pine" transform="translate(280 585) scale(1.7)"/><use href="#pine" transform="translate(410 650) scale(1.2)"/><use href="#pine" transform="translate(560 610) scale(1.45)"/><use href="#pine" transform="translate(710 655) scale(1.15)"/><use href="#pine" transform="translate(860 575) scale(1.65)"/><use href="#pine" transform="translate(1010 645) scale(1.18)"/><use href="#pine" transform="translate(1170 590) scale(1.55)"/><use href="#pine" transform="translate(1320 645) scale(1.18)"/><use href="#pine" transform="translate(1480 575) scale(1.65)"/><use href="#pine" transform="translate(1630 630) scale(1.2)"/><use href="#pine" transform="translate(1780 575) scale(1.6)"/><use href="#pine" transform="translate(1880 640) scale(1.15)"/>
+ </g>
+ <g opacity=".75"><use href="#pine" transform="translate(0 760) scale(2.1)"/><use href="#pine" transform="translate(210 760) scale(1.85)"/><use href="#pine" transform="translate(390 790) scale(1.75)"/><use href="#pine" transform="translate(650 775) scale(1.9)"/><use href="#pine" transform="translate(890 760) scale(2.05)"/><use href="#pine" transform="translate(1130 785) scale(1.8)"/><use href="#pine" transform="translate(1390 760) scale(2.05)"/><use href="#pine" transform="translate(1640 785) scale(1.85)"/><use href="#pine" transform="translate(1900 755) scale(2.05)"/></g>
+ <g fill="none" stroke="#8e4eb5" stroke-width="3" opacity=".15" filter="url(#mistBlur)"><path d="M0 690 Q480 610 930 690 T1920 670"/><path d="M0 820 Q500 740 980 815 T1920 790"/></g>
+ <path d="M0 980 Q260 900 500 950 T980 930 T1450 955 T1920 900 V1080 H0Z" fill="#030306" opacity=".85"/>
+</svg>
 </div>
 <section class="ms-hero ms-night-hero">
   <div class="ms-hero-copy">
-    <div class="ms-hero-kicker">🏙️ YOUR INTELLIGENT WORKSPACE</div>
+    <div class="ms-hero-kicker">✦ YOUR INTELLIGENT WORKSPACE</div>
     <h1>Welcome back to<br><span style="color:#8ddfff">MindSort AI</span></h1>
     <p>Your inbox is organized and ready. Focus on what matters while MindSort keeps your messages, tasks and deadlines in order.</p>
   </div>
@@ -3160,6 +3134,8 @@ mounted = gr.mount_gradio_app(
     css=CUSTOM_CSS,
 )
 
+
+print("STARTUP: app built, starting uvicorn", flush=True)
 
 if __name__ == "__main__":
     uvicorn.run(
