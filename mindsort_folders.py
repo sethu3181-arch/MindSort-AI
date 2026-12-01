@@ -55,6 +55,32 @@ def init(connect_db):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_training_user ON training_examples(user_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_folder_user ON folder_cards(user_id)")
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS custom_folders (
+                user_id BIGINT NOT NULL,
+                folder_name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, folder_name)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS hidden_default_folders (
+                user_id BIGINT NOT NULL,
+                folder_name TEXT NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, folder_name)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS folder_instructions (
+                user_id BIGINT NOT NULL,
+                folder_name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, folder_name)
+            )
+        """)
+        conn.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_folder_card_unique
             ON folder_cards(user_id, gmail_account, gmail_message_id)
         """)
@@ -219,6 +245,74 @@ STOP_WORDS = {
 MIN_SCORE = 2
 
 
+def folder_catalog(user_id=None):
+    """Visible built-in and custom folders, with user-specific instructions."""
+    hidden=set(); custom=[]; descriptions={}
+    if user_id and _connect:
+        hidden={r["folder_name"] for r in _rows(
+            "SELECT folder_name FROM hidden_default_folders WHERE user_id = %s", (user_id,))}
+        custom=[(r["folder_name"], r["description"] or "") for r in _rows(
+            "SELECT folder_name, description FROM custom_folders WHERE user_id = %s ORDER BY folder_name", (user_id,))]
+        descriptions=folder_descriptions(user_id)
+    defaults=[(n, descriptions.get(n, "Default folder")) for n in FOLDER_RULES if n not in hidden]
+    return defaults + custom + [("Uncategorized","Emails that do not fit another category")]
+
+def folder_descriptions(user_id=None):
+    if not user_id or not _connect: return {}
+    custom={r["folder_name"]:r["description"] or "" for r in _rows(
+        "SELECT folder_name, description FROM custom_folders WHERE user_id = %s", (user_id,))}
+    defaults={r["folder_name"]:r["description"] or "" for r in _rows(
+        "SELECT folder_name, description FROM folder_instructions WHERE user_id = %s", (user_id,))}
+    custom.update(defaults)
+    return custom
+
+
+
+def save_custom_folder(user_id, name, description):
+    if not user_id: return "Please log in again."
+    name=(name or "").strip(); description=(description or "").strip()
+    if len(name)<2 or len(name)>40: return "Folder names must be 2–40 characters."
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 &_()\-]{1,39}", name):
+        return "Use letters, numbers, spaces, hyphens, underscores, or parentheses in the name."
+    if name.lower()=="uncategorized": return "Uncategorized cannot be trained as a regular folder."
+    if not description: return "Please describe what emails belong in this folder."
+    if len(description)>1000: return "Training instructions must be 1,000 characters or fewer."
+    conn=_connect()
+    try:
+        if name in FOLDER_RULES:
+            conn.execute("INSERT INTO folder_instructions (user_id,folder_name,description) VALUES (%s,%s,%s) ON CONFLICT (user_id,folder_name) DO UPDATE SET description=EXCLUDED.description, updated_at=CURRENT_TIMESTAMP",(user_id,name,description))
+        else:
+            conn.execute("INSERT INTO custom_folders (user_id,folder_name,description) VALUES (%s,%s,%s) ON CONFLICT (user_id,folder_name) DO UPDATE SET description=EXCLUDED.description",(user_id,name,description))
+        conn.execute("DELETE FROM hidden_default_folders WHERE user_id=%s AND folder_name=%s",(user_id,name))
+        conn.commit()
+    finally: conn.close()
+    return f"Saved training for **{name}**. Groq will use these instructions when sorting emails."
+
+
+def delete_folder(user_id, name):
+    if not user_id: return "Please log in again."
+    name=(name or "").strip()
+    if not name or name=="Uncategorized": return "Uncategorized cannot be deleted."
+    conn=_connect()
+    try:
+        if name in FOLDER_RULES:
+            conn.execute("INSERT INTO hidden_default_folders (user_id,folder_name) VALUES (%s,%s) ON CONFLICT DO NOTHING",(user_id,name))
+            conn.execute("DELETE FROM folder_instructions WHERE user_id=%s AND folder_name=%s",(user_id,name))
+        else:
+            cur=conn.execute("DELETE FROM custom_folders WHERE user_id=%s AND folder_name=%s",(user_id,name))
+            if cur.rowcount==0: return "Folder not found in your account."
+            conn.execute("DELETE FROM training_examples WHERE user_id=%s AND target_folder=%s",(user_id,name))
+        conn.execute("UPDATE folder_cards SET folder='Uncategorized',is_corrected=0 WHERE user_id=%s AND folder=%s",(user_id,name))
+        conn.commit()
+    finally: conn.close()
+    return f"Folder **{name}** deleted. Its emails were kept and moved to Uncategorized."
+
+
+def visible_folder_names(user_id=None):
+    return [name for name,_description in folder_catalog(user_id)]
+
+
+
 def _hits(text, keywords):
     """Count keyword matches using word boundaries."""
     total = 0
@@ -285,7 +379,7 @@ def classify_folder(subject, body, user_id=None, examples=None, sender=""):
         for example in examples:
             target = example["target_folder"]
 
-            if target not in FOLDER_RULES:
+            if target not in visible_folder_names(user_id):
                 continue
 
             example_words = {
@@ -670,7 +764,7 @@ def get_training_card(user_id, card_id):
 def correct_card(user_id, card_id, target_folder):
     """Save a private correction and update that user's selected card."""
 
-    allowed = list(FOLDER_RULES.keys()) + ["Uncategorized"]
+    allowed = visible_folder_names(user_id)
 
     if not user_id:
         return "Please log in again."
@@ -873,12 +967,8 @@ def folder_choices(user_id, account):
         (user_id, account)
     )
 
-    rows = sorted(
-        rows,
-        key=lambda r: (r["folder"] == "Uncategorized", -r["n"])
-    )
-
-    return [f"{r['folder']} ({r['n']})" for r in rows]
+    counts = {str(r["folder"]): int(r["n"]) for r in rows}
+    return [f"{name} ({counts.get(name, 0)})" for name in visible_folder_names(user_id)]
 
 
 def _fmt(iso):
