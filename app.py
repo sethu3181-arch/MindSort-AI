@@ -23,7 +23,6 @@
 
 import base64
 import hashlib
-import html
 import json
 import os
 import re
@@ -51,13 +50,6 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
 from starlette.middleware.sessions import SessionMiddleware
-
-from reportlab.lib import colors
-from reportlab.lib.enums import TA_LEFT
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.units import mm
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 
 import mindsort_auth as auth
 import mindsort_folders as folders
@@ -345,6 +337,63 @@ def current_username(request):
         return ""
 
 
+# Custom folder helpers (all settings are scoped to the authenticated user).
+def _visible_folder_names(user_id):
+    return folders.visible_folder_names(user_id) if hasattr(folders, "visible_folder_names") else list(folders.FOLDER_RULES.keys()) + ["Uncategorized"]
+
+
+def folder_management_refresh(request: gr.Request):
+    user_id=current_user_id(request)
+    if not user_id: return gr.update(choices=[],value=None), "Please log in again.", gr.update(value=False)
+    custom=folders.folder_catalog(user_id)
+    management_names=[name for name,_desc in custom if name!="Uncategorized"]
+    choices=[(name,name) for name in management_names]
+    lines=["### Your folder categories"]
+    for name,description in custom:
+        if name=="Uncategorized": continue
+        lines.append(f"- **{name}** — {description or 'No custom training description.'}")
+    return gr.update(choices=choices,value=None), "\n".join(lines), gr.update(value=False)
+
+
+def folder_management_select(name, request: gr.Request):
+    user_id=current_user_id(request)
+    if not user_id or not name: return "", ""
+    description=folders.folder_descriptions(user_id).get(name, "")
+    return name, description
+
+
+
+def folder_management_save(name, description, request: gr.Request):
+    user_id=current_user_id(request)
+    if not user_id: return "Please log in again.", gr.update(choices=[],value=None), "", gr.update(value=False), gr.update(value=False)
+    result=folders.save_custom_folder(user_id,name,description)
+    choices=[(n,n) for n,_desc in folders.folder_catalog(user_id) if n!="Uncategorized"]
+    lines=["### Your folder categories"]
+    for folder_name,desc in folders.folder_catalog(user_id):
+        if folder_name!="Uncategorized": lines.append(f"- **{folder_name}** — {desc or 'No custom training description.'}")
+    return result, gr.update(choices=choices,value=name if name in [n for n,_d in choices] else None), "\n".join(lines), gr.update(value=False)
+
+
+def folder_management_delete(name, confirmed, request: gr.Request):
+    user_id=current_user_id(request)
+    if not user_id: return "Please log in again.", gr.update(choices=[],value=None), ""
+    if not confirmed: return "Check the confirmation box before deleting a folder.", gr.update(), "", gr.update(value=False)
+    result=folders.delete_folder(user_id,name)
+    choices=[(n,n) for n,_desc in folders.folder_catalog(user_id) if n!="Uncategorized"]
+    lines=["### Your folder categories"]
+    for folder_name,desc in folders.folder_catalog(user_id):
+        if folder_name!="Uncategorized": lines.append(f"- **{folder_name}** — {desc or 'No custom training description.'}")
+    return result, gr.update(choices=choices,value=None), "\n".join(lines), gr.update(value=False)
+
+
+
+def refresh_custom_folder_dropdown(request: gr.Request):
+    user_id=current_user_id(request)
+    names=_visible_folder_names(user_id) if user_id else list(folders.FOLDER_RULES.keys())+["Uncategorized"]
+    return gr.update(choices=names,value=(names[0] if names else None))
+
+
+
 # ============================================================
 # 4. AI CLASSIFICATION MODEL
 # ============================================================
@@ -557,7 +606,7 @@ def _user_correction_match(subject, body, user_id, preloaded=None):
 
     best_folder = None
     best_score = 0.0
-    allowed = set(folders.FOLDER_RULES) | {"Uncategorized"}
+    allowed = set(_visible_folder_names(user_id))
 
     for example in examples:
         target = example["target_folder"]
@@ -614,12 +663,15 @@ def classify_email_folder_with_groq(
 
     api_key = os.environ.get("GROQ_API_KEY")
     if not api_key:
-        return _original_folder_classifier(
+        fallback = _original_folder_classifier(
             subject, body, user_id=user_id, examples=examples, sender=sender
         )
+        return fallback if fallback in allowed_folders else "Uncategorized"
 
-    allowed_folders = list(folders.FOLDER_RULES.keys()) + ["Uncategorized"]
+    allowed_folders = _visible_folder_names(user_id)
     allowed_text = ", ".join(allowed_folders)
+    custom_descriptions = folders.folder_descriptions(user_id) if hasattr(folders, "folder_descriptions") else {}
+    folder_guidance = "\n".join(f"- {name}: {desc}" for name, desc in custom_descriptions.items())
     client = Groq(api_key=api_key)
 
     prompt = f"""Classify this email into exactly ONE MindSort folder.
@@ -633,6 +685,7 @@ Study, and a general webinar/conference invitation is Events.
 
 Return ONLY valid JSON in this shape: {{"folder":"one exact folder name"}}
 Allowed folders: {allowed_text}
+User-created folder guidance (follow when applicable): {folder_guidance}
 
 Sender: {sender[:300]}
 Subject: {subject[:500]}
@@ -1560,7 +1613,7 @@ def decode_gmail_body(payload):
 
 def classify_email_batch_with_groq(entries, user_id):
     """Batch-classify inbox items in a few API calls, with local fallback."""
-    allowed_folders = list(folders.FOLDER_RULES.keys()) + ["Uncategorized"]
+    allowed_folders = _visible_folder_names(user_id)
     results = {}
     pending = []
 
@@ -1580,16 +1633,19 @@ def classify_email_batch_with_groq(entries, user_id):
     if not api_key or not pending:
         for entry in pending:
             try:
-                results[entry["id"]] = _original_folder_classifier(
+                fallback = _original_folder_classifier(
                     entry["subject"], entry["text"], user_id=user_id,
                     sender=entry.get("sender", "")
                 )
+                results[entry["id"]] = fallback if fallback in allowed_folders else "Uncategorized"
             except Exception:
                 results[entry["id"]] = "Uncategorized"
         return results
 
 
     allowed_text = ", ".join(allowed_folders)
+    custom_descriptions = folders.folder_descriptions(user_id) if hasattr(folders, "folder_descriptions") else {}
+    folder_guidance = "\n".join(f"- {name}: {desc}" for name, desc in custom_descriptions.items())
     chunks = [pending[i:i + 20] for i in range(0, len(pending), 20)]
 
     def _classify_chunk(chunk):
@@ -1606,7 +1662,7 @@ def classify_email_batch_with_groq(entries, user_id):
             "Classify each email into exactly one folder using its purpose and context. "
             "Use the subject as an important signal. Return JSON only with this shape: "
             "{\"results\":[{\"id\":\"email id\",\"folder\":\"folder name\"}]}\n"
-            f"Allowed folders: {allowed_text}\nEmails: " + json.dumps(payload, ensure_ascii=False)
+            f"Allowed folders: {allowed_text}\nCustom folder descriptions: {folder_guidance}\nEmails: " + json.dumps(payload, ensure_ascii=False)
         )
         try:
             client = Groq(api_key=api_key, timeout=20.0, max_retries=0)
@@ -1634,10 +1690,11 @@ def classify_email_batch_with_groq(entries, user_id):
             fallback_map = {}
             for entry in chunk:
                 try:
-                    fallback_map[entry["id"]] = _original_folder_classifier(
+                    fallback = _original_folder_classifier(
                         entry["subject"], entry["text"], user_id=user_id,
                         sender=entry.get("sender", "")
                     )
+                    fallback_map[entry["id"]] = fallback if fallback in allowed_folders else "Uncategorized"
                 except Exception:
                     fallback_map[entry["id"]] = "Uncategorized"
             return fallback_map
@@ -1650,10 +1707,11 @@ def classify_email_batch_with_groq(entries, user_id):
     for entry in pending:
         if entry["id"] not in results:
             try:
-                results[entry["id"]] = _original_folder_classifier(
+                fallback = _original_folder_classifier(
                     entry["subject"], entry["text"], user_id=user_id,
                     sender=entry.get("sender", "")
                 )
+                results[entry["id"]] = fallback if fallback in allowed_folders else "Uncategorized"
             except Exception:
                 results[entry["id"]] = "Uncategorized"
     return results
@@ -2183,135 +2241,6 @@ def training_select_card(card_id, request: gr.Request):
     return folders.get_training_card(user_id, card_id)
 
 
-def export_selected_email_pdf(card_id, request: gr.Request):
-    """Export exactly one selected email, scoped to the signed-in user."""
-    user_id = current_user_id(request)
-    if not user_id:
-        return None, LOGIN_AGAIN
-
-    if not card_id:
-        return None, "Please select an email first."
-
-    try:
-        card_id = int(card_id)
-    except (TypeError, ValueError, OverflowError):
-        return None, "Please select a valid email."
-
-    # Join through the selected folder card's provider IDs. This ensures the
-    # export contains only the chosen email and never another user's data.
-    df = read_df(
-        """
-        SELECT
-            f.subject, f.sender, f.folder, f.received_at,
-            f.search_text, f.key_points, f.gmail_account,
-            m.message, m.category, m.priority, m.deadline, m.created_at
-        FROM folder_cards AS f
-        LEFT JOIN messages AS m
-          ON m.user_id = f.user_id
-         AND m.gmail_account = f.gmail_account
-         AND m.gmail_message_id = f.gmail_message_id
-        WHERE f.id = %s AND f.user_id = %s
-        ORDER BY m.id DESC
-        LIMIT 1
-        """,
-        (card_id, user_id),
-    )
-
-    if df.empty:
-        return None, "Email not found in your account."
-
-    row = df.iloc[0]
-    def pdf_value(value, fallback):
-        try:
-            if value is None or pd.isna(value):
-                return fallback
-        except (TypeError, ValueError):
-            pass
-        text_value = str(value).strip()
-        return text_value if text_value else fallback
-
-    subject = pdf_value(row.get("subject"), "(No subject)")
-    sender = pdf_value(row.get("sender"), "Unknown sender")
-    folder_name = pdf_value(row.get("folder"), "Uncategorized")
-    received_at = pdf_value(row.get("received_at"), pdf_value(row.get("created_at"), "Not available"))
-    category_name = pdf_value(row.get("category"), folder_name)
-    priority = pdf_value(row.get("priority"), "Normal")
-    deadline = pdf_value(row.get("deadline"), "Not specified")
-
-    raw_body = row.get("message")
-    raw_body = pdf_value(raw_body, pdf_value(row.get("search_text"), pdf_value(row.get("key_points"), "Email content is not available.")))
-    raw_body = str(raw_body)
-
-    # Convert HTML email fragments to readable plain text for the PDF.
-    body = re.sub(r"(?is)<(script|style)\b.*?>.*?</\1>", " ", raw_body)
-    body = re.sub(r"(?i)<\s*br\s*/?\s*>|</\s*(p|div|tr|li|h[1-6])\s*>", "\n", body)
-    body = re.sub(r"<[^>]+>", " ", body)
-    body = html.unescape(body)
-    body = re.sub(r"[ \t]+", " ", body)
-    body = re.sub(r"\n[ \t]+", "\n", body).strip()
-
-    safe_subject = re.sub(r"[^A-Za-z0-9._-]+", "_", subject).strip("._-")[:70] or "email"
-    temp = tempfile.NamedTemporaryFile(
-        prefix=f"mindsort_email_{card_id}_",
-        suffix=f"_{safe_subject}.pdf",
-        delete=False,
-    )
-    pdf_path = temp.name
-    temp.close()
-
-    styles = getSampleStyleSheet()
-    title_style = ParagraphStyle(
-        "MindSortTitle", parent=styles["Title"], fontName="Helvetica-Bold",
-        fontSize=17, leading=22, textColor=colors.HexColor("#145c46"),
-        alignment=TA_LEFT, spaceAfter=10,
-    )
-    body_style = ParagraphStyle(
-        "MindSortBody", parent=styles["BodyText"], fontName="Helvetica",
-        fontSize=9, leading=13, spaceAfter=5, wordWrap="CJK",
-    )
-    meta_style = ParagraphStyle(
-        "MindSortMeta", parent=styles["BodyText"], fontSize=9, leading=13,
-    )
-
-    story = [Paragraph(escape(subject), title_style)]
-    metadata = [
-        [Paragraph("<b>From</b>", meta_style), Paragraph(escape(sender), meta_style)],
-        [Paragraph("<b>Date</b>", meta_style), Paragraph(escape(received_at), meta_style)],
-        [Paragraph("<b>Folder</b>", meta_style), Paragraph(escape(folder_name), meta_style)],
-        [Paragraph("<b>Category</b>", meta_style), Paragraph(escape(category_name), meta_style)],
-        [Paragraph("<b>Priority</b>", meta_style), Paragraph(escape(priority), meta_style)],
-        [Paragraph("<b>Deadline</b>", meta_style), Paragraph(escape(deadline), meta_style)],
-    ]
-    meta_table = Table(metadata, colWidths=[27 * mm, 145 * mm], hAlign="LEFT")
-    meta_table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#eaf3ef")),
-        ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#24352f")),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd9d2")),
-        ("INNERGRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#d8e2dc")),
-        ("LEFTPADDING", (0, 0), (-1, -1), 7),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-        ("TOPPADDING", (0, 0), (-1, -1), 6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-    ]))
-    story.extend([meta_table, Spacer(1, 12), Paragraph("Email content", styles["Heading2"])])
-
-    # Paragraph handles wrapping and page breaks; escape all source text first.
-    for block in re.split(r"\n\s*\n", body):
-        block = block.strip()
-        if block:
-            safe_block = escape(block).replace("\n", "<br/>")
-            story.append(Paragraph(safe_block, body_style))
-
-    doc = SimpleDocTemplate(
-        pdf_path, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
-        topMargin=18 * mm, bottomMargin=18 * mm,
-        title=subject, author="MindSort AI",
-    )
-    doc.build(story)
-    return pdf_path, "PDF created for the selected email only."
-
-
 def training_save_correction(
     card_id,
     target_folder,
@@ -2665,7 +2594,7 @@ except Exception as _theme_error:  # unknown token on this Gradio version: use p
     print("THEME .set() skipped:", repr(_theme_error), flush=True)
     MINDSORT_THEME = _base_theme
 
-MS_NAV_LABELS = ['📝 Summarize', '📋 Tasks', '🔍 Search', '🏠 Home', '📥 Export', '🔗 Connections', '✉️ Mail', '🧠 Training Center', '🧪 Testing', '🚀 Deployment']
+MS_NAV_LABELS = ['📝 Summarize', '📋 Tasks', '🔍 Search', '🏠 Home', '📥 Export', '🔗 Connections', '✉️ Mail', '🧠 Training Center', '🧪 Testing', '🚀 Deployment', '📚 How to Use']
 
 MS_LOGO_SVG = (
     '<svg viewBox="0 0 66 48" xmlns="http://www.w3.org/2000/svg"><defs>'
@@ -3097,6 +3026,26 @@ Select an imported email, choose the correct folder, and save your correction.
 Your training examples are private to your account.
 """)
 
+                gr.Markdown("---\n## Manage Your Folders\nCreate a category with a short description of the emails it should contain. Built-in folders remain until you delete them. Deleting a folder keeps its emails and moves them to Uncategorized.")
+                with gr.Row():
+                    folder_manage_name = gr.Textbox(label="Folder name", placeholder="Example: Scholarships")
+                    folder_manage_existing = gr.Dropdown(choices=[], label="Select a folder to edit or delete")
+                folder_manage_description = gr.Textbox(label="Train Groq: what emails belong here?", placeholder="Scholarship announcements, eligibility, grants, funding deadlines...", lines=3, max_lines=5)
+                folder_manage_delete_confirm = gr.Checkbox(label="I confirm deleting the selected folder (emails will be kept in Uncategorized)")
+                with gr.Row():
+                    folder_manage_save_button = gr.Button("＋ Save / Update Folder", variant="primary")
+                    folder_manage_delete_button = gr.Button("Delete Selected Folder")
+                    folder_manage_refresh_button = gr.Button("Refresh Folder List")
+                folder_manage_status = gr.Markdown()
+                folder_manage_list = gr.Markdown()
+                folder_manage_existing.change(folder_management_select, inputs=folder_manage_existing, outputs=[folder_manage_name, folder_manage_description])
+                folder_manage_save_button.click(folder_management_save, inputs=[folder_manage_name, folder_manage_description], outputs=[folder_manage_status, folder_manage_existing, folder_manage_list, folder_manage_delete_confirm])
+                folder_manage_delete_button.click(folder_management_delete, inputs=[folder_manage_existing, folder_manage_delete_confirm], outputs=[folder_manage_status, folder_manage_existing, folder_manage_list, folder_manage_delete_confirm])
+                folder_manage_refresh_button.click(folder_management_refresh, outputs=[folder_manage_existing, folder_manage_list, folder_manage_delete_confirm])
+                training_folder_refresh_button = gr.Button("Refresh Folder Choices")
+                training_folder_refresh_button.click(refresh_custom_folder_dropdown, outputs=training_folder)
+                gr.Markdown("---")
+
                 training_refresh_button = gr.Button("Refresh My Emails")
 
                 training_email = gr.Dropdown(
@@ -3106,17 +3055,6 @@ Your training examples are private to your account.
 
                 training_details = gr.Markdown(
                     "Refresh your emails to begin."
-                )
-
-                with gr.Row():
-                    training_pdf_button = gr.Button("Export This Email as PDF")
-                    training_pdf_file = gr.File(label="Selected email PDF")
-                training_pdf_status = gr.Markdown()
-
-                training_pdf_button.click(
-                    export_selected_email_pdf,
-                    inputs=training_email,
-                    outputs=[training_pdf_file, training_pdf_status],
                 )
 
                 training_email.change(
@@ -3206,6 +3144,49 @@ Your training examples are private to your account.
                 )
 
 
+            # ----------------------------------------------------
+            # HOW TO USE
+            # ----------------------------------------------------
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_10:
+                gr.Markdown("""## How to Use MindSort AI
+A quick step-by-step guide.
+
+**1 · Connect Gmail** — In Connections, select an account slot, connect, and approve read-only access.
+
+**2 · Fetch emails** — Choose your connected inbox and message count, then click Fetch and organize.
+
+**3 · Open Mail** — Select an account and folder to view emails. Search within the folder or sort by dates.
+
+**4 · Study** — Class notes, coursework, assignments, exams, academic notices, and learning resources.
+
+**5 · Hackathon** — Competition announcements, registrations, problem statements, teams, rounds, and submissions.
+
+**6 · Work** — Office messages, project updates, meetings, clients, and work-related action items.
+
+**7 · Jobs & Career** — Recruiters, applications, internships, interviews, placement drives, and job offers.
+
+**8 · Finance & Bills** — Bills, invoices, receipts, payments, subscriptions, refunds, and salary notices.
+
+**9 · Events** — Webinars, conferences, workshops, seminars, meetups, and event invitations.
+
+**10 · Travel** — Flight/train bookings, hotel confirmations, itineraries, and travel details.
+
+**11 · Orders & Shopping** — Purchase confirmations, shipping, delivery, tracking, and returns.
+
+**12 · Security & Accounts** — OTPs, account verification, password resets, and login/security alerts.
+
+**13 · Newsletters & Promotions** — Newsletters, store promotions, discounts, and marketing emails.
+
+**14 · Custom folders** — In Training Center, enter a name and describe what belongs in that folder; save it so Groq can use the instructions while sorting.
+
+**15 · Teach & improve** — Correct misfiled emails in Training Center, then reclassify older emails when needed. Your corrections are private to your account.
+
+**16 · Tasks, Search & Export** — Add tasks and deadlines, check in-app reminders, search by keyword/category/priority, and export your messages.
+
+**17 · Delete folders** — Select a folder in Manage Your Folders, confirm, then delete. Emails are kept and moved to Uncategorized
+""")
+
+
     # Sidebar navigation runs entirely in the browser: no server call, so it is instant.
     for _i, _btn in enumerate(ms_nav_buttons):
         _btn.click(
@@ -3226,6 +3207,8 @@ Your training examples are private to your account.
     # Everything below is built for the CURRENT signed-in user on every page load.
     app.load(side_user_card, inputs=None, outputs=side_user)
     app.load(dashboard, inputs=None, outputs=dashboard_output)
+    app.load(folder_management_refresh, inputs=None, outputs=[folder_manage_existing, folder_manage_list, folder_manage_delete_confirm])
+    app.load(refresh_custom_folder_dropdown, inputs=None, outputs=training_folder)
 
     # Generate any reminders that became due while the app was closed.
     app.load(
@@ -3313,4 +3296,3 @@ if __name__ == "__main__":
         proxy_headers=True,
         forwarded_allow_ips="*",
     )
-    
