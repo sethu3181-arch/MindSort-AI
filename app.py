@@ -3043,7 +3043,6 @@ Your training examples are private to your account.
                 folder_manage_delete_button.click(folder_management_delete, inputs=[folder_manage_existing, folder_manage_delete_confirm], outputs=[folder_manage_status, folder_manage_existing, folder_manage_list, folder_manage_delete_confirm])
                 folder_manage_refresh_button.click(folder_management_refresh, outputs=[folder_manage_existing, folder_manage_list, folder_manage_delete_confirm])
                 training_folder_refresh_button = gr.Button("Refresh Folder Choices")
-                training_folder_refresh_button.click(refresh_custom_folder_dropdown, outputs=training_folder)
                 gr.Markdown("---")
 
                 training_refresh_button = gr.Button("Refresh My Emails")
@@ -3068,6 +3067,8 @@ Your training examples are private to your account.
                     value="Hackathon",
                     label="Correct folder",
                 )
+
+                training_folder_refresh_button.click(refresh_custom_folder_dropdown, outputs=training_folder)
 
                 training_correct_button = gr.Button(
                     "Save Correction and Learn",
