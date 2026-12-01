@@ -703,28 +703,28 @@ def save_folder_card(
 # ------------------------------------------------------------
 
 def training_card_choices(user_id):
-    """Return only the signed-in user's email cards."""
-
+    """Return searchable, distinct email choices for the signed-in user."""
     if not user_id:
         return []
 
     rows = _rows("""
-        SELECT id, subject, sender, folder
+        SELECT id, subject, sender, folder, received_at
         FROM folder_cards
         WHERE user_id = %s
         ORDER BY received_at DESC
-        LIMIT 200
+        LIMIT 500
     """, (user_id,))
 
-    return [
-        (
-            f"{r['subject'] or '(No subject)'} | "
-            f"{r['folder'] or 'Uncategorized'} | "
-            f"{r['sender'] or 'Unknown sender'}",
-            str(r["id"])
-        )
-        for r in rows
-    ]
+    choices = []
+    for r in rows:
+        subject = (r["subject"] or "(No subject)").strip()
+        sender = (r["sender"] or "Unknown sender").strip()
+        folder = (r["folder"] or "Uncategorized").strip()
+        received = str(r["received_at"] or "")[:10]
+        # Include the ID to distinguish emails with identical subjects/senders.
+        label = f"{subject} | {sender} | {folder} | {received} | #{r['id']}"
+        choices.append((label, str(r["id"])))
+    return choices
 
 
 def get_training_card(user_id, card_id):
