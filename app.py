@@ -388,9 +388,9 @@ def folder_management_delete(name, confirmed, request: gr.Request):
 
 
 def refresh_custom_folder_dropdown(request: gr.Request):
-    user_id=current_user_id(request)
-    names=_visible_folder_names(user_id) if user_id else list(folders.FOLDER_RULES.keys())+["Uncategorized"]
-    return gr.update(choices=names,value=(names[0] if names else None))
+    user_id = current_user_id(request)
+    names = _visible_folder_names(user_id) if user_id else list(folders.FOLDER_RULES.keys()) + ["Uncategorized"]
+    return gr.update(choices=names, value=(names[0] if names else None))
 
 
 
@@ -2204,8 +2204,26 @@ def who_am_i(request: gr.Request):
 # 15. PERSONAL TRAINING CENTER HANDLERS
 # ============================================================
 
+# Testing Centre email choices are cached briefly per user to avoid repeating
+# the same database listing on every selection. Refresh My Emails bypasses cache.
+_training_choices_cache = {}
+_TRAINING_CHOICES_CACHE_SECONDS = 45
+
+def _training_choices_for_user(user_id, force_refresh=False):
+    now = time.time()
+    cached = _training_choices_cache.get(user_id)
+    if (not force_refresh and cached and
+            now - cached["time"] < _TRAINING_CHOICES_CACHE_SECONDS):
+        return cached["choices"]
+    choices = folders.training_card_choices(user_id)
+    _training_choices_cache[user_id] = {"time": now, "choices": choices}
+    return choices
+
+
 def training_refresh(request: gr.Request):
     user_id = current_user_id(request)
+
+
 
     if not user_id:
         return (
@@ -2214,16 +2232,18 @@ def training_refresh(request: gr.Request):
             LOGIN_AGAIN,
         )
 
-    choices = folders.training_card_choices(user_id)
+    choices = _training_choices_for_user(user_id, force_refresh=True)
     selected = choices[0][1] if choices else None
 
+    # Fetch only the selected email's detail. Keep the summary separate so
+    # Refresh My Emails stays responsive even with a large training history.
     details = (
         folders.get_training_card(user_id, selected)
         if selected
         else "No imported emails found yet. Fetch your Gmail inbox first."
     )
 
-    summary = folders.training_summary(user_id)
+    summary = "Click **Refresh Learning Summary** to load your training statistics."
 
     return (
         gr.update(choices=choices, value=selected),
