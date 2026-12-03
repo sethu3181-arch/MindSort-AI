@@ -429,7 +429,7 @@ def folder_management_delete(name, confirmed, request: gr.Request):
 def refresh_custom_folder_dropdown(request: gr.Request):
     user_id=current_user_id(request)
     names=_visible_folder_names(user_id) if user_id else list(folders.FOLDER_RULES.keys())+["Uncategorized"]
-    return gr.update(choices=names,value=(names[0] if names else None))
+    return gr.update(choices=names,value=(names[0] if names else None),filterable=False)
 
 
 
@@ -1517,7 +1517,16 @@ def render_helpdesk_requests(request: gr.Request):
         return '<div class="hd-empty">No requests yet. Submit one above to start the agent workflow.</div>'
     cards = []
     for row in rows:
-        rid, title, category, priority, team, status, guidance, proposal, owner = row
+        # psycopg/dict-row connections iterate mapping keys, not column values.
+        rid = _hd_row_value(row, "id", 0)
+        title = _hd_row_value(row, "title", 1)
+        category = _hd_row_value(row, "category", 2)
+        priority = _hd_row_value(row, "urgency", 3)
+        team = _hd_row_value(row, "assigned_team", 4)
+        status = _hd_row_value(row, "status", 5)
+        guidance = _hd_row_value(row, "suggested_solution", 6)
+        proposal = _hd_row_value(row, "proposed_action", 7)
+        owner = _hd_row_value(row, "user_id", 8)
         cards.append(
             "<article class='hd-ticket'>"
             f"<div class='hd-ticket-head'><b>#{int(rid)} · {escape(str(title))}</b><span class='hd-status'>{escape(str(status))}</span></div>"
@@ -1547,17 +1556,20 @@ def approve_helpdesk_action(request_id, request: gr.Request):
         ).fetchone()
         if not row:
             return "Request not found."
-        if int(row[0]) == uid:
+        requester_id = int(_hd_row_value(row, "user_id", 0))
+        request_status = _hd_row_value(row, "status", 1)
+        assigned_team = _hd_row_value(row, "assigned_team", 2)
+        if requester_id == uid:
             return "A requester cannot approve their own request. A different designated approver must review it."
-        if row[1] != "Pending Approval":
-            return f"Request #{rid} is already {escape(str(row[1]))}."
+        if request_status != "Pending Approval":
+            return f"Request #{rid} is already {escape(str(request_status))}."
         conn.execute(
             "UPDATE helpdesk_requests SET status='Approved - Ready for Dispatch',updated_at=CURRENT_TIMESTAMP WHERE id=%s AND status='Pending Approval'",
             (rid,),
         )
-        _hd_audit(conn, int(row[0]), rid, "Human approved routing", f"Approver user ID {uid} approved routing to {row[2]}. Prototype records approval; no external ticketing API is connected.")
+        _hd_audit(conn, requester_id, rid, "Human approved routing", f"Approver user ID {uid} approved routing to {assigned_team}. Prototype records approval; no external ticketing API is connected.")
         conn.commit()
-        return f"Request #{rid} approved and marked ready for dispatch to {escape(str(row[2]))}. This records approval in the app; connect a ticketing-system API to send it externally."
+        return f"Request #{rid} approved and marked ready for dispatch to {escape(str(assigned_team))}. This records approval in the app; connect a ticketing-system API to send it externally."
     except Exception as error:
         conn.rollback()
         print("HELPDESK APPROVAL ERROR:", repr(error), flush=True)
@@ -1586,18 +1598,22 @@ def resolve_helpdesk_request(request_id, resolution, request: gr.Request):
         ).fetchone()
         if not row:
             return "Request not found."
-        if int(row[0]) == uid:
+        requester_id = int(_hd_row_value(row, "user_id", 0))
+        category = _hd_row_value(row, "category", 1)
+        agent_summary = _hd_row_value(row, "agent_summary", 2)
+        request_status = _hd_row_value(row, "status", 3)
+        if requester_id == uid:
             return "A requester cannot verify their own resolution."
-        if row[3] not in ("Approved - Ready for Dispatch", "Approved - Routed"):
+        if request_status not in ("Approved - Ready for Dispatch", "Approved - Routed"):
             return "Approve the routing before recording a resolution."
         conn.execute(
             "UPDATE helpdesk_requests SET status='Resolved',updated_at=CURRENT_TIMESTAMP WHERE id=%s AND status IN ('Approved - Ready for Dispatch','Approved - Routed')", (rid,)
         )
         conn.execute(
             "INSERT INTO helpdesk_resolution_memory(user_id,request_id,category,issue_summary,verified_resolution,verified_by) VALUES(%s,%s,%s,%s,%s,%s)",
-            (int(row[0]), rid, row[1], row[2], resolution, uid),
+            (requester_id, rid, category, agent_summary, resolution, uid),
         )
-        _hd_audit(conn, int(row[0]), rid, "Human verified resolution saved", f"Verified by designated helpdesk approver user ID {uid}; saved to employee-scoped resolution memory.")
+        _hd_audit(conn, requester_id, rid, "Human verified resolution saved", f"Verified by designated helpdesk approver user ID {uid}; saved to employee-scoped resolution memory.")
         conn.commit()
         return f"Request #{rid} resolved. The independently verified solution was saved to the requester's resolution memory."
     except Exception as error:
@@ -1628,7 +1644,7 @@ def helpdesk_audit_trail(request: gr.Request):
     if not rows:
         return "No audit events yet."
     return "\n".join(
-        f"- **Request #{int(row[0])} · {escape(str(row[1]))}** — {escape(str(row[2] or ''))} ({escape(str(row[3]))})"
+        f"- **Request #{int(_hd_row_value(row, 'request_id', 0))} · {escape(str(_hd_row_value(row, 'action', 1)))}** — {escape(str(_hd_row_value(row, 'details', 2) or ''))} ({escape(str(_hd_row_value(row, 'created_at', 3)))})"
         for row in rows
     )
 
@@ -3495,8 +3511,9 @@ Your training examples are private to your account.
 
                 training_folder = gr.Dropdown(
                     choices=list(folders.FOLDER_RULES.keys()) + ["Uncategorized"],
-                    value="Hackathon",
+                    value="Hackathon" if "Hackathon" in folders.FOLDER_RULES else (next(iter(folders.FOLDER_RULES.keys()), "Uncategorized")),
                     label="Correct folder",
+                    filterable=False,
                 )
 
                 training_folder_refresh_button.click(refresh_custom_folder_dropdown, outputs=training_folder)
@@ -3632,7 +3649,7 @@ A calm, guided support desk for everyday office issues. Describe the problem onc
                 hd_title=gr.Textbox(label="Request title",placeholder="Example: Unable to connect to company VPN")
                 hd_description=gr.Textbox(label="Describe the issue (never include passwords or OTPs)",lines=5)
                 with gr.Row():
-                    hd_department=gr.Dropdown(["General","Engineering","Human Resources","Finance","Sales","Operations","Marketing","Other"],value="General",label="Department")
+                    hd_department=gr.Dropdown(choices=["General","Engineering","Human Resources","Finance","Sales","Operations","Marketing","Other"],value="General",label="Department",filterable=False)
                     hd_urgency=gr.Dropdown(["Low","Normal","High","Critical"],value="Normal",label="Reported urgency")
                 hd_submit=gr.Button("Analyse with Helpdesk AI Agents",variant="primary")
                 hd_result=gr.Markdown()
