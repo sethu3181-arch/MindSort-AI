@@ -192,6 +192,39 @@ def setup_database():
             )
         """)
 
+        # Internal Helpdesk Agent: user-owned tickets, verified memory and audit trail.
+        conn.execute("""CREATE TABLE IF NOT EXISTS helpdesk_requests (
+            id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL,
+            description TEXT NOT NULL, department TEXT DEFAULT 'General',
+            urgency TEXT DEFAULT 'Normal', category TEXT DEFAULT 'General',
+            assigned_team TEXT DEFAULT 'IT Helpdesk', agent_summary TEXT DEFAULT '',
+            suggested_solution TEXT DEFAULT '', proposed_action TEXT DEFAULT '',
+            status TEXT DEFAULT 'Pending Approval',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_helpdesk_owner ON helpdesk_requests(user_id, created_at DESC)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS helpdesk_knowledge (
+            id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL,
+            content TEXT NOT NULL, active BOOLEAN DEFAULT TRUE)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS helpdesk_resolution_memory (
+            id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, request_id BIGINT NOT NULL
+            REFERENCES helpdesk_requests(id) ON DELETE CASCADE, category TEXT NOT NULL,
+            issue_summary TEXT NOT NULL, verified_resolution TEXT NOT NULL,
+            verified_by BIGINT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS helpdesk_audit_log (
+            id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, request_id BIGINT NOT NULL
+            REFERENCES helpdesk_requests(id) ON DELETE CASCADE, action TEXT NOT NULL,
+            details TEXT DEFAULT '', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+        conn.execute("""INSERT INTO helpdesk_knowledge(title, category, content)
+            SELECT v.title, v.category, v.content FROM (VALUES
+            ('Password reset','Account Access','Use the company-approved password reset portal. Never share passwords or OTPs.'),
+            ('MFA login issue','Account Access','Check device time and network, then follow the approved MFA recovery process. Verify identity before changing MFA.'),
+            ('VPN connection','Network','Check internet access, update the approved VPN client, reconnect with the company profile, and capture the exact error.'),
+            ('Software installation','Software','Request software through the company software catalogue with business purpose and device details.'),
+            ('Hardware issue','Hardware','Restart once if safe, record the error and device asset tag, and do not open company hardware.'),
+            ('Email access','Email','Check webmail and network access; report exact error and affected account. Never provide your password.'),
+            ('Access permissions','Permissions','Obtain resource-owner or manager approval and provide system, role, business reason and duration.')
+            ) AS v(title,category,content) WHERE NOT EXISTS
+            (SELECT 1 FROM helpdesk_knowledge k WHERE k.title=v.title)""")
         conn.commit()
 
     finally:
@@ -388,9 +421,9 @@ def folder_management_delete(name, confirmed, request: gr.Request):
 
 
 def refresh_custom_folder_dropdown(request: gr.Request):
-    user_id = current_user_id(request)
-    names = _visible_folder_names(user_id) if user_id else list(folders.FOLDER_RULES.keys()) + ["Uncategorized"]
-    return gr.update(choices=names, value=(names[0] if names else None))
+    user_id=current_user_id(request)
+    names=_visible_folder_names(user_id) if user_id else list(folders.FOLDER_RULES.keys())+["Uncategorized"]
+    return gr.update(choices=names,value=(names[0] if names else None))
 
 
 
@@ -1250,6 +1283,144 @@ def advanced_search(keyword, category_name, priority_name, request: gr.Request):
             "</article>"
         )
     return "<div class='ms-results'>" + "".join(cards) + "</div>"
+
+
+# ============================================================
+# 8A. INTERNAL HELPDESK AGENT
+# ============================================================
+
+HELPDESK_CATEGORIES = ["Account Access", "Network", "Software", "Hardware", "Email", "Permissions", "HR", "Facilities", "General"]
+
+def _hd_llm(system_prompt, user_prompt, tokens=650):
+    key=os.environ.get("GROQ_API_KEY")
+    if not key: raise RuntimeError("GROQ_API_KEY is missing from the deployment environment.")
+    client=Groq(api_key=key, timeout=25.0, max_retries=1)
+    result=client.chat.completions.create(model=GROQ_MODEL, messages=[{"role":"system","content":system_prompt},{"role":"user","content":user_prompt}], max_completion_tokens=tokens, reasoning_effort="low")
+    text=result.choices[0].message.content
+    if not text: raise RuntimeError("The AI agent returned an empty response.")
+    return text.strip()
+
+def _hd_parse_json(raw):
+    raw=re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.I)
+    m=re.search(r"\{.*\}", raw, flags=re.S)
+    if not m: raise ValueError("AI response was not valid JSON.")
+    return json.loads(m.group(0))
+
+def _hd_classification_agent(title, description, department, urgency):
+    prompt=f"Classify this employee helpdesk request. Return JSON only with category, priority, assigned_team, summary. category must be one of {HELPDESK_CATEGORIES}; priority must be Low, Normal, High, Critical. Do not claim the issue is fixed.\nDepartment: {department}\nReported urgency: {urgency}\nTitle: {title}\nDescription: {description}"
+    d=_hd_parse_json(_hd_llm("You are the Classification Sub-Agent. Be accurate and do not invent details.",prompt,350))
+    if d.get('category') not in HELPDESK_CATEGORIES: d['category']='General'
+    if d.get('priority') not in ['Low','Normal','High','Critical']: d['priority']=urgency
+    d['assigned_team']=str(d.get('assigned_team') or 'IT Helpdesk')[:80]
+    d['summary']=str(d.get('summary') or title)[:1000]
+    return d
+
+def _hd_knowledge_agent(category, title, description, user_id):
+    conn=connect_db()
+    try:
+        docs=conn.execute("SELECT title,content FROM helpdesk_knowledge WHERE active=TRUE AND (category=%s OR category='General') ORDER BY id LIMIT 8",(category,)).fetchall()
+        memories=conn.execute("SELECT issue_summary,verified_resolution FROM helpdesk_resolution_memory WHERE category=%s AND user_id=%s ORDER BY created_at DESC LIMIT 5",(category,user_id)).fetchall()
+    finally: conn.close()
+    refs='\\n'.join(f"- {r[0]}: {r[1]}" for r in docs) or 'No matching approved article.'
+    mem='\\n'.join(f"- {r[0]} => {r[1]}" for r in memories) or 'No verified resolution memory.'
+    prompt=f"Use ONLY these approved articles and verified resolutions as company facts. If they do not answer the issue, say a human must investigate. Do not invent policy or links. Give safe steps and when to contact IT.\nCategory: {category}\nTitle: {title}\nIssue: {description}\nApproved articles:\n{refs}\nVerified memory:\n{mem}"
+    return _hd_llm("You are the Knowledge Retrieval Sub-Agent. Ground every recommendation in supplied material.",prompt,600)
+
+def _hd_action_agent(classification, guidance):
+    # This planner only proposes routing. It cannot run external or privileged tools.
+    return f"Create a helpdesk ticket and route it to {classification['assigned_team']} for human investigation."
+
+def submit_helpdesk_request(title, description, department, urgency, request: gr.Request):
+    uid=current_user_id(request)
+    if not uid: return escape(LOGIN_AGAIN)
+    title=(title or '').strip(); description=(description or '').strip()
+    if not title or not description: return 'Please enter both a title and a description.'
+    if len(title)>180 or len(description)>5000: return 'Title must be under 180 characters and description under 5,000 characters.'
+    try:
+        recovered = []
+        try:
+            classification=_hd_classification_agent(title,description,department,urgency)
+        except Exception:
+            # Recovery path: retain the request and use conservative keyword triage.
+            text=(title+' '+description).lower()
+            if any(w in text for w in ('vpn','wifi','network','internet')): category='Network'
+            elif any(w in text for w in ('password','login','mfa','sign in','account')): category='Account Access'
+            elif any(w in text for w in ('install','software','application','app')): category='Software'
+            elif any(w in text for w in ('laptop','keyboard','screen','device','hardware')): category='Hardware'
+            elif any(w in text for w in ('email','outlook','mailbox')): category='Email'
+            else: category='General'
+            classification={'category':category,'priority':urgency if urgency in ('Low','Normal','High','Critical') else 'Normal','assigned_team':'IT Helpdesk','summary':title[:1000]}
+            recovered.append('LLM classification failed; conservative keyword triage used.')
+        try:
+            guidance=_hd_knowledge_agent(classification['category'],title,description,uid)
+        except Exception:
+            guidance='The knowledge service was unavailable. Please wait for a human helpdesk operator; no system changes have been made.'
+            recovered.append('Knowledge retrieval failed; safe human-escalation guidance used.')
+        proposal=_hd_action_agent(classification,guidance)
+        conn=connect_db()
+        try:
+            cur=conn.execute("""INSERT INTO helpdesk_requests(user_id,title,description,department,urgency,category,assigned_team,agent_summary,suggested_solution,proposed_action,status) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'Pending Approval') RETURNING id""",(uid,title,description,department,classification['priority'],classification['category'],classification['assigned_team'],classification['summary'],guidance,proposal))
+            rid=cur.fetchone()[0]
+            conn.execute("INSERT INTO helpdesk_audit_log(user_id,request_id,action,details) VALUES(%s,%s,%s,%s)",(uid,rid,'Agent analysis completed',('Classification, knowledge retrieval and action proposal generated. Awaiting human approval. ' + ' '.join(recovered))))
+            conn.commit()
+        finally: conn.close()
+        return f"### Helpdesk analysis complete · Request #{rid}\n- **Category:** {escape(classification['category'])}\n- **Priority:** {escape(classification['priority'])}\n- **Suggested team:** {escape(classification['assigned_team'])}\n- **Summary:** {escape(classification['summary'])}\n\n**Knowledge guidance**\n\n{escape(guidance)}\n\n**Proposed action (not executed):** {escape(proposal)}\n\n**Status: Pending human approval.** No account, device or company system was changed."
+    except Exception as e: return f"Agent could not analyse this request: {escape(str(e))}"
+
+def render_helpdesk_requests(request: gr.Request):
+    uid=current_user_id(request)
+    if not uid: return escape(LOGIN_AGAIN)
+    conn=connect_db()
+    try: rows=conn.execute("SELECT id,title,category,urgency,assigned_team,status,suggested_solution,proposed_action FROM helpdesk_requests WHERE user_id=%s ORDER BY created_at DESC LIMIT 30",(uid,)).fetchall()
+    finally: conn.close()
+    if not rows: return 'No requests yet. Submit one above to start the agent workflow.'
+    cards=[]
+    for r in rows:
+        cards.append(f"<article style='padding:14px;margin:8px 0;border:1px solid #8885;border-radius:12px'><b>#{r[0]} · {escape(str(r[1]))}</b><br><small>{escape(str(r[2]))} · {escape(str(r[3]))} · {escape(str(r[4]))} · <b>{escape(str(r[5]))}</b></small><p><b>Guidance:</b> {escape(str(r[6] or ''))}</p><p><b>Proposed action:</b> {escape(str(r[7] or ''))}</p></article>")
+    return ''.join(cards)
+
+def approve_helpdesk_action(request_id, request: gr.Request):
+    uid=current_user_id(request)
+    if not uid: return LOGIN_AGAIN
+    try: rid=int(request_id)
+    except (TypeError,ValueError): return 'Enter a valid request ID.'
+    conn=connect_db()
+    try:
+        row=conn.execute("SELECT status,assigned_team FROM helpdesk_requests WHERE id=%s AND user_id=%s",(rid,uid)).fetchone()
+        if not row: return 'Request not found for your account.'
+        if row[0]!='Pending Approval': return f'Request #{rid} is already {row[0]}.'
+        conn.execute("UPDATE helpdesk_requests SET status='Approved - Routed',updated_at=CURRENT_TIMESTAMP WHERE id=%s AND user_id=%s",(rid,uid))
+        conn.execute("INSERT INTO helpdesk_audit_log(user_id,request_id,action,details) VALUES(%s,%s,%s,%s)",(uid,rid,'Human approved routing',f'Approved routing to {row[1]}. Prototype records approval; no external system is modified.'))
+        conn.commit()
+        return f'Request #{rid} approved and marked for {row[1]}. Approval recorded in audit trail.'
+    finally: conn.close()
+
+def resolve_helpdesk_request(request_id, resolution, request: gr.Request):
+    uid=current_user_id(request)
+    if not uid: return LOGIN_AGAIN
+    try: rid=int(request_id)
+    except (TypeError,ValueError): return 'Enter a valid request ID.'
+    resolution=(resolution or '').strip()
+    if len(resolution)<10: return 'Enter the verified resolution (at least 10 characters).'
+    conn=connect_db()
+    try:
+        row=conn.execute("SELECT category,agent_summary,status FROM helpdesk_requests WHERE id=%s AND user_id=%s",(rid,uid)).fetchone()
+        if not row: return 'Request not found for your account.'
+        if row[2]!='Approved - Routed': return 'Approve the routing before recording a resolution.'
+        conn.execute("UPDATE helpdesk_requests SET status='Resolved',updated_at=CURRENT_TIMESTAMP WHERE id=%s AND user_id=%s",(rid,uid))
+        conn.execute("INSERT INTO helpdesk_resolution_memory(user_id,request_id,category,issue_summary,verified_resolution,verified_by) VALUES(%s,%s,%s,%s,%s,%s)",(uid,rid,row[0],row[1],resolution,uid))
+        conn.execute("INSERT INTO helpdesk_audit_log(user_id,request_id,action,details) VALUES(%s,%s,%s,%s)",(uid,rid,'Human verified resolution saved','Verified by signed-in user and added to resolution memory.'))
+        conn.commit()
+        return f'Request #{rid} resolved. Human-verified solution saved to memory for future retrieval.'
+    finally: conn.close()
+
+def helpdesk_audit_trail(request: gr.Request):
+    uid=current_user_id(request)
+    if not uid: return LOGIN_AGAIN
+    conn=connect_db()
+    try: rows=conn.execute("SELECT request_id,action,details,created_at FROM helpdesk_audit_log WHERE user_id=%s ORDER BY created_at DESC LIMIT 40",(uid,)).fetchall()
+    finally: conn.close()
+    return '\\n'.join(f"- **Request #{r[0]} · {r[1]}** — {r[2]} ({r[3]})" for r in rows) or 'No audit events yet.'
 
 
 # ============================================================
@@ -2204,26 +2375,8 @@ def who_am_i(request: gr.Request):
 # 15. PERSONAL TRAINING CENTER HANDLERS
 # ============================================================
 
-# Testing Centre email choices are cached briefly per user to avoid repeating
-# the same database listing on every selection. Refresh My Emails bypasses cache.
-_training_choices_cache = {}
-_TRAINING_CHOICES_CACHE_SECONDS = 45
-
-def _training_choices_for_user(user_id, force_refresh=False):
-    now = time.time()
-    cached = _training_choices_cache.get(user_id)
-    if (not force_refresh and cached and
-            now - cached["time"] < _TRAINING_CHOICES_CACHE_SECONDS):
-        return cached["choices"]
-    choices = folders.training_card_choices(user_id)
-    _training_choices_cache[user_id] = {"time": now, "choices": choices}
-    return choices
-
-
 def training_refresh(request: gr.Request):
     user_id = current_user_id(request)
-
-
 
     if not user_id:
         return (
@@ -2232,18 +2385,16 @@ def training_refresh(request: gr.Request):
             LOGIN_AGAIN,
         )
 
-    choices = _training_choices_for_user(user_id, force_refresh=True)
+    choices = folders.training_card_choices(user_id)
     selected = choices[0][1] if choices else None
 
-    # Fetch only the selected email's detail. Keep the summary separate so
-    # Refresh My Emails stays responsive even with a large training history.
     details = (
         folders.get_training_card(user_id, selected)
         if selected
         else "No imported emails found yet. Fetch your Gmail inbox first."
     )
 
-    summary = "Click **Refresh Learning Summary** to load your training statistics."
+    summary = folders.training_summary(user_id)
 
     return (
         gr.update(choices=choices, value=selected),
@@ -2614,7 +2765,7 @@ except Exception as _theme_error:  # unknown token on this Gradio version: use p
     print("THEME .set() skipped:", repr(_theme_error), flush=True)
     MINDSORT_THEME = _base_theme
 
-MS_NAV_LABELS = ['📝 Summarize', '📋 Tasks', '🔍 Search', '🏠 Home', '📥 Export', '🔗 Connections', '✉️ Mail', '🧠 Training Center', '🧪 Testing', '🚀 Deployment', '📚 How to Use']
+MS_NAV_LABELS = ['📝 Summarize', '📋 Tasks', '🔍 Search', '🏠 Home', '📥 Export', '🔗 Connections', '✉️ Mail', '🧠 Training Center', '🧪 Testing', '🚀 Deployment', '📚 How to Use', '🛟 Helpdesk Agent']
 
 MS_LOGO_SVG = (
     '<svg viewBox="0 0 66 48" xmlns="http://www.w3.org/2000/svg"><defs>'
@@ -3208,6 +3359,56 @@ A quick step-by-step guide.
 """)
 
 
+            # ----------------------------------------------------
+            # INTERNAL HELPDESK AGENT
+            # ----------------------------------------------------
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_11:
+                gr.Markdown("""# Internal Helpdesk Agent
+Employees submit IT, account, network, software, hardware, HR or facilities
+requests. Sub-agents classify the issue, retrieve approved guidance and propose
+an action. **Human approval is compulsory before routing is approved.**
+This prototype does not reset passwords, change permissions or modify devices.
+""")
+                gr.Markdown("## 1 · Submit a request")
+                hd_title=gr.Textbox(label="Request title",placeholder="Example: Unable to connect to company VPN")
+                hd_description=gr.Textbox(label="Describe the issue (never include passwords or OTPs)",lines=5)
+                with gr.Row():
+                    hd_department=gr.Dropdown(["General","Engineering","Human Resources","Finance","Sales","Operations","Marketing","Other"],value="General",label="Department")
+                    hd_urgency=gr.Dropdown(["Low","Normal","High","Critical"],value="Normal",label="Reported urgency")
+                hd_submit=gr.Button("Analyse with Helpdesk AI Agents",variant="primary")
+                hd_result=gr.Markdown()
+                hd_submit.click(submit_helpdesk_request,inputs=[hd_title,hd_description,hd_department,hd_urgency],outputs=hd_result)
+                gr.Markdown("---\n## 2 · My requests")
+                hd_refresh=gr.Button("Refresh requests")
+                hd_requests=gr.HTML()
+                hd_refresh.click(render_helpdesk_requests,outputs=hd_requests)
+                app.load(render_helpdesk_requests,inputs=None,outputs=hd_requests)
+                gr.Markdown("### Human approval gate")
+                hd_approve_id=gr.Number(label="Request ID to approve",precision=0)
+                hd_approve=gr.Button("Approve proposed routing",variant="primary")
+                hd_approve_result=gr.Markdown()
+                hd_approve.click(approve_helpdesk_action,inputs=hd_approve_id,outputs=hd_approve_result)
+                gr.Markdown("### Save a verified resolution")
+                hd_resolve_id=gr.Number(label="Approved request ID",precision=0)
+                hd_resolution=gr.Textbox(label="What actually resolved the issue?",lines=4)
+                hd_resolve=gr.Button("Save verified resolution to memory")
+                hd_resolve_result=gr.Markdown()
+                hd_resolve.click(resolve_helpdesk_request,inputs=[hd_resolve_id,hd_resolution],outputs=hd_resolve_result)
+                gr.Markdown("---\n## 3 · Audit trail")
+                hd_audit_refresh=gr.Button("Refresh audit trail")
+                hd_audit=gr.Markdown()
+                hd_audit_refresh.click(helpdesk_audit_trail,outputs=hd_audit)
+                gr.Markdown("""---
+### Agent workflow
+1. **Classification Sub-Agent** — intent, category, priority and support team.
+2. **Knowledge Sub-Agent** — approved articles and verified resolution memory.
+3. **Action Planning Sub-Agent** — prepares a safe routing proposal.
+4. **Tool Approval** — user explicitly approves before status changes to routed.
+5. **Memory** — only a human-verified resolution is stored for reuse.
+6. **Audit Trail** — analysis, approval and resolution events are recorded.
+""")
+
+
     # Sidebar navigation runs entirely in the browser: no server call, so it is instant.
     for _i, _btn in enumerate(ms_nav_buttons):
         _btn.click(
@@ -3222,7 +3423,7 @@ A quick step-by-step guide.
 
     gr.Markdown("""
 ---
-**MindSort AI | Smart Message Management**
+**MindSort AI | Internal Helpdesk Agent & Smart Message Management**
 """)
 
     # Everything below is built for the CURRENT signed-in user on every page load.
