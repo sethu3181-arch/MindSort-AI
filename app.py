@@ -1379,6 +1379,14 @@ def _hd_keyword_fallback(title, description, urgency):
     }
 
 
+def _hd_row_value(row, key, index):
+    """Read a database column from either tuple rows or mapping/dict rows."""
+    try:
+        return row[key]
+    except (KeyError, TypeError, IndexError):
+        return row[index]
+
+
 def _hd_knowledge_agent(category, title, description, user_id):
     conn = connect_db()
     try:
@@ -1393,8 +1401,12 @@ def _hd_knowledge_agent(category, title, description, user_id):
         ).fetchall()
     finally:
         conn.close()
-    refs = "\n".join(f"- {r[0]}: {r[1]}" for r in docs) or "No matching approved article."
-    mem = "\n".join(f"- {r[0]} => {r[1]}" for r in memories) or "No verified resolution memory."
+    refs = "\n".join(
+        f"- {_hd_row_value(r, 'title', 0)}: {_hd_row_value(r, 'content', 1)}" for r in docs
+    ) or "No matching approved article."
+    mem = "\n".join(
+        f"- {_hd_row_value(r, 'issue_summary', 0)} => {_hd_row_value(r, 'verified_resolution', 1)}" for r in memories
+    ) or "No verified resolution memory."
     prompt = (
         "Use ONLY these approved articles and verified resolutions as company facts. "
         "If they do not answer the issue, say a human must investigate. Do not invent policy, links, or completed actions. "
@@ -1459,7 +1471,8 @@ def submit_helpdesk_request(title, description, department, urgency, request: gr
                 (uid, title, description, department, classification["priority"], classification["category"],
                  classification["assigned_team"], classification["summary"], guidance, proposal),
             )
-            rid = cur.fetchone()[0]
+            inserted_row = cur.fetchone()
+            rid = _hd_row_value(inserted_row, "id", 0)
             details = "Classification, knowledge retrieval and action proposal generated. Awaiting designated human approval."
             if recovered:
                 details += " Recovery: " + " ".join(recovered)
@@ -2699,7 +2712,7 @@ CSS_TEMPLATE = r"""
     --ms-glass: rgba(7,43,36,.72);
     --ms-glass-2: rgba(9,55,46,.78);
     --ms-border: rgba(222,255,245,.30);
-    --ms-green: #18d6a1;
+    --ms-green: #75c9f5;
     --ms-deep: rgba(4,35,29,.88);
 }
 html, body {
@@ -2924,16 +2937,16 @@ footer { display: none !important; }
 """
 
 CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE) + r"""
-/* Office-friendly refresh: soft sage, cool teal and warm paper surfaces. */
-:root { color-scheme: light !important; --ms-text:#203b3b; --ms-muted:#5e7774; --ms-glass:rgba(255,255,255,.88); --ms-glass-2:rgba(246,251,248,.94); --ms-border:rgba(79,130,119,.20); --ms-green:#168f83; --ms-deep:#edf5f1; }
-html, body { background:#eaf3ef !important; color:#203b3b !important; }
-body::before { background:radial-gradient(circle at 12% 8%,rgba(190,225,211,.62),transparent 34%),radial-gradient(circle at 90% 18%,rgba(198,224,232,.55),transparent 30%),linear-gradient(145deg,#edf5f1,#f4f7f5 55%,#e8f1ee) !important; }
-.gradio-container .block,.gradio-container .form,.gradio-container .panel { background:rgba(255,255,255,.88) !important; border:1px solid rgba(73,126,115,.18) !important; box-shadow:0 8px 28px rgba(44,83,75,.07) !important; color:#203b3b !important; backdrop-filter:blur(12px); }
-.gradio-container .prose,.gradio-container .prose *,.gradio-container label,.gradio-container label span,.gradio-container .md,.gradio-container .md *,.gradio-container .markdown,.gradio-container .wrap,.gradio-container .container { color:#294746 !important; }
-.gradio-container .prose h1,.gradio-container .prose h2,.gradio-container .prose h3 { color:#173e3b !important; }
-.gradio-container input,.gradio-container textarea,.gradio-container select { background:#f7fbf9 !important; color:#203b3b !important; border:1px solid #c9ddd6 !important; }
+/* Office-friendly refresh: calm sky blue, white surfaces and navy text. */
+:root { color-scheme: light !important; --ms-text:#18364b; --ms-muted:#587488; --ms-glass:rgba(255,255,255,.92); --ms-glass-2:rgba(247,252,255,.96); --ms-border:rgba(75,151,196,.24); --ms-green:#287eAD; --ms-deep:#eaf6fd; }
+html, body { background:#eaf6fd !important; color:#18364b !important; }
+body::before { background:radial-gradient(circle at 12% 8%,rgba(190,230,250,.68),transparent 34%),radial-gradient(circle at 90% 18%,rgba(210,237,250,.62),transparent 30%),linear-gradient(145deg,#eaf6fd,#f7fbff 55%,#e5f3fc) !important; }
+.gradio-container .block,.gradio-container .form,.gradio-container .panel { background:rgba(255,255,255,.88) !important; border:1px solid rgba(75,151,196,.20) !important; box-shadow:0 8px 28px rgba(45,103,139,.07) !important; color:#18364b !important; backdrop-filter:blur(12px); }
+.gradio-container .prose,.gradio-container .prose *,.gradio-container label,.gradio-container label span,.gradio-container .md,.gradio-container .md *,.gradio-container .markdown,.gradio-container .wrap,.gradio-container .container { color:#294e67 !important; }
+.gradio-container .prose h1,.gradio-container .prose h2,.gradio-container .prose h3 { color:#173e5b !important; }
+.gradio-container input,.gradio-container textarea,.gradio-container select { background:#f7fbff !important; color:#18364b !important; border:1px solid #c5dfef !important; }
 .gradio-container input::placeholder,.gradio-container textarea::placeholder { color:#829995 !important; }
-.gradio-container [data-testid="dropdown"] *, .gradio-container [role="option"],.gradio-container [role="listbox"] * { color:#294746 !important; }
+.gradio-container [data-testid="dropdown"] *, .gradio-container [role="option"],.gradio-container [role="listbox"] * { color:#294e67 !important; }
 .gradio-container button.primary,.gradio-container button.lg.primary { background:linear-gradient(135deg,#238f83,#176f70) !important; color:#fff !important; box-shadow:0 7px 18px rgba(35,143,131,.18) !important; }
 .gradio-container button.secondary { background:#edf5f2 !important; color:#315c57 !important; border:1px solid #d2e3dc !important; }
 .gradio-container button.secondary:hover { background:#e1efea !important; }
@@ -2943,7 +2956,7 @@ body::before { background:radial-gradient(circle at 12% 8%,rgba(190,225,211,.62)
 #ms-sidebar button.ms-nav-btn:hover { background:rgba(255,255,255,.72) !important; }
 #ms-sidebar button.ms-nav-btn.ms-nav-active { background:linear-gradient(135deg,#2b9b8d,#247a78) !important; color:#fff !important; box-shadow:0 6px 16px rgba(35,143,131,.18) !important; }
 .ms-usercard { background:rgba(255,255,255,.68) !important; border:1px solid #c9ddd5 !important; }.ms-usercard b { color:#244d48 !important; }.ms-usercard small,.ms-logout { color:#55766f !important; }
-.ms-d,.ms-d-title h1 { color:#203b3b !important; }.ms-d-stat,.ms-d-panel { background:rgba(255,255,255,.88) !important; border:1px solid #d6e5df !important; box-shadow:0 7px 22px rgba(44,83,75,.06) !important; color:#294746 !important; }.ms-d-stat strong,.ms-d-panel h3,.ms-d-frow b { color:#244d48 !important; }.ms-d-stat span,.ms-d-panel h3 small { color:#64817a !important; }.ms-d-prio>*,.ms-d-actions button { background:#f2f8f5 !important; border:1px solid #d6e5df !important; color:#315e57 !important; }.ms-d-title h1 { text-shadow:none !important; }.ms-d-title p { color:#58736e !important; }.ms-d-line { background:#35a99a !important; }
+.ms-d,.ms-d-title h1 { color:#18364b !important; }.ms-d-stat,.ms-d-panel { background:rgba(255,255,255,.88) !important; border:1px solid #d6e5df !important; box-shadow:0 7px 22px rgba(44,83,75,.06) !important; color:#294e67 !important; }.ms-d-stat strong,.ms-d-panel h3,.ms-d-frow b { color:#244d48 !important; }.ms-d-stat span,.ms-d-panel h3 small { color:#64817a !important; }.ms-d-prio>*,.ms-d-actions button { background:#f2f8f5 !important; border:1px solid #d6e5df !important; color:#315e57 !important; }.ms-d-title h1 { text-shadow:none !important; }.ms-d-title p { color:#58736e !important; }.ms-d-line { background:#35a99a !important; }
 .ms-d-search { background:rgba(255,255,255,.82) !important; border-color:#d2e2dc !important; }.ms-d-search input { color:#244541 !important; }
 .hd-ticket-list { display:grid; gap:12px; }.hd-ticket { padding:17px 18px; border:1px solid #d6e5df; border-radius:16px; background:linear-gradient(135deg,#fff,#f5faf7); box-shadow:0 5px 16px rgba(43,83,72,.05); color:#294746; }
 .hd-ticket-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; color:#1f4e49; }.hd-status { padding:5px 10px; border-radius:999px; background:#e2f2ed; color:#24766a; font-size:12px; font-weight:700; }.hd-ticket-meta { color:#64817a; font-size:13px; margin-top:6px; }.hd-ticket p { color:#3f5e58; line-height:1.55; }.hd-ticket small,.hd-empty { color:#718983; }
