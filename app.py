@@ -2947,37 +2947,61 @@ body::before { background:radial-gradient(circle at 12% 8%,rgba(190,225,211,.62)
 .ms-d-search { background:rgba(255,255,255,.82) !important; border-color:#d2e2dc !important; }.ms-d-search input { color:#244541 !important; }
 .hd-ticket-list { display:grid; gap:12px; }.hd-ticket { padding:17px 18px; border:1px solid #d6e5df; border-radius:16px; background:linear-gradient(135deg,#fff,#f5faf7); box-shadow:0 5px 16px rgba(43,83,72,.05); color:#294746; }
 .hd-ticket-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; color:#1f4e49; }.hd-status { padding:5px 10px; border-radius:999px; background:#e2f2ed; color:#24766a; font-size:12px; font-weight:700; }.hd-ticket-meta { color:#64817a; font-size:13px; margin-top:6px; }.hd-ticket p { color:#3f5e58; line-height:1.55; }.hd-ticket small,.hd-empty { color:#718983; }
+
+/* Final sky-blue office theme: light, calm, readable. */
+:root { --ms-text:#20364a; --ms-muted:#60788c; --ms-border:#d5e8f5; }
+html, body { background:#eef7fd !important; color:#20364a !important; }
+body::before { background:radial-gradient(circle at 12% 8%,rgba(190,226,249,.55),transparent 35%),radial-gradient(circle at 90% 15%,rgba(211,238,252,.72),transparent 32%),linear-gradient(145deg,#edf7fd,#f8fbfe 58%,#e8f4fb) !important; }
+.gradio-container .block,.gradio-container .form,.gradio-container .panel { background:rgba(255,255,255,.94) !important; border-color:#d8e9f5 !important; box-shadow:0 8px 26px rgba(48,104,143,.07) !important; color:#20364a !important; }
+.gradio-container .prose,.gradio-container .prose *,.gradio-container label,.gradio-container label span,.gradio-container .md,.gradio-container .md *,.gradio-container .markdown,.gradio-container .wrap,.gradio-container .container { color:#29445a !important; }
+.gradio-container .prose h1,.gradio-container .prose h2,.gradio-container .prose h3 { color:#173d5b !important; }
+.gradio-container input,.gradio-container textarea,.gradio-container select { background:#f7fbff !important; color:#20364a !important; border:1px solid #c8dfef !important; }
+.gradio-container input::placeholder,.gradio-container textarea::placeholder { color:#7892a5 !important; }
+.gradio-container button.primary,.gradio-container button.lg.primary { background:linear-gradient(135deg,#63b8e8,#328fc7) !important; color:#fff !important; border:0 !important; box-shadow:0 7px 18px rgba(50,143,199,.20) !important; }
+.gradio-container button.secondary { background:#edf7fd !important; color:#285775 !important; border:1px solid #d0e6f4 !important; }
+.gradio-container button.secondary:hover { background:#e1f1fb !important; }
+#ms-sidebar { background:linear-gradient(165deg,#e3f3fc,#d5ebf9) !important; border:1px solid #c9e2f2 !important; box-shadow:0 12px 34px rgba(49,112,151,.10) !important; }
+.ms-brandbox .nm { color:#174765 !important; }.ms-brandbox .tg { color:#567b95 !important; }
+#ms-sidebar button.ms-nav-btn { color:#285775 !important; min-height:48px !important; height:auto !important; white-space:normal !important; overflow:visible !important; text-overflow:clip !important; line-height:1.3 !important; padding:10px 12px !important; display:flex !important; align-items:center !important; justify-content:flex-start !important; }
+#ms-sidebar button.ms-nav-btn > span { white-space:normal !important; overflow:visible !important; text-overflow:clip !important; }
+#ms-sidebar button.ms-nav-btn:hover { background:rgba(255,255,255,.82) !important; }
+#ms-sidebar button.ms-nav-btn.ms-nav-active { background:linear-gradient(135deg,#55b2e5,#318fc8) !important; color:#fff !important; border-color:#9dd3f1 !important; box-shadow:0 6px 16px rgba(50,143,199,.20) !important; }
+.ms-usercard { background:rgba(255,255,255,.78) !important; border:1px solid #d2e6f3 !important; }.ms-usercard b { color:#244d68 !important; }.ms-usercard small,.ms-logout { color:#557991 !important; }
+.ms-d,.ms-d-title h1 { color:#203b52 !important; }.ms-d-stat,.ms-d-panel { background:rgba(255,255,255,.94) !important; border:1px solid #d8e9f5 !important; box-shadow:0 7px 22px rgba(44,99,137,.06) !important; color:#29445a !important; }.ms-d-stat strong,.ms-d-panel h3,.ms-d-frow b { color:#244d68 !important; }.ms-d-stat span,.ms-d-panel h3 small { color:#64839a !important; }.ms-d-prio>*,.ms-d-actions button { background:#f1f8fd !important; border:1px solid #d8e9f5 !important; color:#315d7a !important; }.ms-d-title h1 { text-shadow:none !important; }.ms-d-title p { color:#58778e !important; }.ms-d-line { background:#69bce9 !important; }
+.ms-d-search { background:rgba(255,255,255,.90) !important; border-color:#d2e6f3 !important; }.ms-d-search input { color:#244d68 !important; }
+.hd-ticket { border-color:#d8e9f5 !important; background:linear-gradient(135deg,#fff,#f4faff) !important; color:#29445a !important; }.hd-ticket-head { color:#1f4e70 !important; }.hd-status { background:#e4f3fc !important; color:#2879a8 !important; }.hd-ticket-meta { color:#64839a !important; }.hd-ticket p { color:#3f6078 !important; }
+@media (max-width:820px) { #ms-sidebar button.ms-nav-btn { min-height:48px !important; padding:9px 10px !important; font-size:13.5px !important; } }
 """
 
 
 # Gradio 6: theme and CSS are supplied when the Blocks app is mounted.
 _GLASS = {
-    "body_background_fill": "#edf5f1",
-    "body_text_color": "#294746",
-    "body_text_color_subdued": "#64817a",
+    "body_background_fill": "#eef7fd",
+    "body_text_color": "#29445a",
+    "body_text_color_subdued": "#64839a",
     "background_fill_primary": "#ffffff",
-    "background_fill_secondary": "#f3f8f5",
+    "background_fill_secondary": "#f1f8fd",
     "block_background_fill": "#ffffff",
-    "block_border_color": "#d6e5df",
-    "block_label_background_fill": "#edf5f2",
-    "block_label_text_color": "#315e57",
-    "block_title_text_color": "#1f4e49",
-    "input_background_fill": "#f7fbf9",
-    "input_border_color": "#c9ddd6",
-    "input_placeholder_color": "#829995",
-    "button_primary_background_fill": "#238f83",
-    "button_primary_background_fill_hover": "#176f70",
+    "block_border_color": "#d8e9f5",
+    "block_label_background_fill": "#edf7fd",
+    "block_label_text_color": "#285775",
+    "block_title_text_color": "#1f4e70",
+    "input_background_fill": "#f7fbff",
+    "input_border_color": "#c8dfef",
+    "input_placeholder_color": "#7892a5",
+    "button_primary_background_fill": "#55aee0",
+    "button_primary_background_fill_hover": "#328fc7",
     "button_primary_text_color": "#ffffff",
-    "button_secondary_background_fill": "#edf5f2",
-    "button_secondary_text_color": "#315c57",
-    "border_color_primary": "#d6e5df",
-    "color_accent_soft": "#dcefe9",
+    "button_secondary_background_fill": "#edf7fd",
+    "button_secondary_text_color": "#285775",
+    "border_color_primary": "#d8e9f5",
+    "color_accent_soft": "#dff1fb",
 }
 _GLASS.update({k + "_dark": v for k, v in list(_GLASS.items())})
 
 _base_theme = gr.themes.Base(
-    primary_hue="emerald",
-    secondary_hue="green",
+    primary_hue="sky",
+    secondary_hue="blue",
     neutral_hue="gray",
 )
 try:
@@ -2986,7 +3010,9 @@ except Exception as _theme_error:  # unknown token on this Gradio version: use p
     print("THEME .set() skipped:", repr(_theme_error), flush=True)
     MINDSORT_THEME = _base_theme
 
-MS_NAV_LABELS = ['📝 Summarize', '📋 Tasks', '🔍 Search', '🏠 Home', '📥 Export', '🔗 Connections', '✉️ Mail', '🧠 Training Center', '🧪 Testing', '🚀 Deployment', '📚 How to Use', '🛟 Helpdesk Agent']
+MS_NAV_LABELS = ['🛟 Helpdesk Agent', '📝 Summarize', '📋 Tasks', '🔍 Search', '🏠 Home', '📥 Export', '🔗 Connections', '✉️ Mail', '🧠 Training Center', '🧪 Testing', '🚀 Deployment', '📚 How to Use']
+# Sidebar order is independent of page declaration order: Helpdesk is page 11, Summarize is page 0.
+MS_NAV_PAGE_ORDER = [11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
 MS_LOGO_SVG = (
     '<svg viewBox="0 0 66 48" xmlns="http://www.w3.org/2000/svg"><defs>'
@@ -3022,7 +3048,7 @@ with gr.Blocks(
             )
             ms_nav_buttons = [
                 gr.Button(label, variant="secondary",
-                          elem_classes=["ms-nav-btn"] + (["ms-nav-active"] if i == 3 else []))
+                          elem_classes=["ms-nav-btn"] + (["ms-nav-active"] if i == 4 else []))
                 for i, label in enumerate(MS_NAV_LABELS)
             ]
             side_user = gr.HTML(elem_classes=["ms-full"])
@@ -3639,7 +3665,9 @@ A calm, guided support desk for everyday office issues. Describe the problem onc
             fn=None, inputs=None, outputs=None,
             js=(
                 "() => { "
-                "document.querySelectorAll('.ms-page').forEach((el, k) => el.classList.toggle('ms-active', k === %d)); "
+                "const pageOrder = [11,0,1,2,3,4,5,6,7,8,9,10]; "
+                "const pageIndex = pageOrder[%d]; "
+                "document.querySelectorAll('.ms-page').forEach((el, k) => el.classList.toggle('ms-active', k === pageIndex)); "
                 "document.querySelectorAll('button.ms-nav-btn').forEach((b, k) => b.classList.toggle('ms-nav-active', k === %d)); "
                 "window.scrollTo(0, 0); }"
             ) % (_i, _i),
