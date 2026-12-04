@@ -207,7 +207,11 @@ def setup_database():
             suggested_solution TEXT DEFAULT '', proposed_action TEXT DEFAULT '',
             status TEXT DEFAULT 'Pending Approval',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+        conn.execute("ALTER TABLE helpdesk_requests ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.execute("ALTER TABLE helpdesk_requests ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP")
+        conn.execute("ALTER TABLE helpdesk_requests ADD COLUMN IF NOT EXISTS deleted_by BIGINT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_helpdesk_owner ON helpdesk_requests(user_id, created_at DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_helpdesk_visible ON helpdesk_requests(is_deleted, created_at DESC)")
         conn.execute("""CREATE TABLE IF NOT EXISTS helpdesk_knowledge (
             id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL,
             content TEXT NOT NULL, active BOOLEAN DEFAULT TRUE)""")
@@ -244,6 +248,18 @@ try:
     auth.init(connect_db)
     print("STARTUP: auth.init OK", flush=True)
     folders.init(connect_db)
+    # Training Center priority fields are additive and preserve existing data.
+    _migration_conn = connect_db()
+    try:
+        _migration_conn.execute(
+            "ALTER TABLE folder_cards ADD COLUMN IF NOT EXISTS priority TEXT DEFAULT 'Normal'"
+        )
+        _migration_conn.execute(
+            "ALTER TABLE training_examples ADD COLUMN IF NOT EXISTS target_priority TEXT"
+        )
+        _migration_conn.commit()
+    finally:
+        _migration_conn.close()
     print("STARTUP: folders.init OK", flush=True)
 except Exception as startup_error:
     import traceback
@@ -429,7 +445,7 @@ def folder_management_delete(name, confirmed, request: gr.Request):
 def refresh_custom_folder_dropdown(request: gr.Request):
     user_id=current_user_id(request)
     names=_visible_folder_names(user_id) if user_id else list(folders.FOLDER_RULES.keys())+["Uncategorized"]
-    return gr.update(choices=names,value=(names[0] if names else None),filterable=False)
+    return gr.update(choices=names,value=(names[0] if names else None))
 
 
 
@@ -1379,14 +1395,6 @@ def _hd_keyword_fallback(title, description, urgency):
     }
 
 
-def _hd_row_value(row, key, index):
-    """Read a database column from either tuple rows or mapping/dict rows."""
-    try:
-        return row[key]
-    except (KeyError, TypeError, IndexError):
-        return row[index]
-
-
 def _hd_knowledge_agent(category, title, description, user_id):
     conn = connect_db()
     try:
@@ -1401,12 +1409,8 @@ def _hd_knowledge_agent(category, title, description, user_id):
         ).fetchall()
     finally:
         conn.close()
-    refs = "\n".join(
-        f"- {_hd_row_value(r, 'title', 0)}: {_hd_row_value(r, 'content', 1)}" for r in docs
-    ) or "No matching approved article."
-    mem = "\n".join(
-        f"- {_hd_row_value(r, 'issue_summary', 0)} => {_hd_row_value(r, 'verified_resolution', 1)}" for r in memories
-    ) or "No verified resolution memory."
+    refs = "\n".join(f"- {r[0]}: {r[1]}" for r in docs) or "No matching approved article."
+    mem = "\n".join(f"- {r[0]} => {r[1]}" for r in memories) or "No verified resolution memory."
     prompt = (
         "Use ONLY these approved articles and verified resolutions as company facts. "
         "If they do not answer the issue, say a human must investigate. Do not invent policy, links, or completed actions. "
@@ -1433,6 +1437,16 @@ def _hd_audit(conn, user_id, request_id, action, details=""):
 
 def _hd_is_approver(user_id):
     return bool(user_id and user_id in HELPDESK_APPROVER_USER_IDS)
+
+
+def helpdesk_approver_visibility(request: gr.Request):
+    uid = current_user_id(request)
+    return gr.update(visible=bool(uid and _hd_is_approver(uid)))
+
+
+def delete_helpdesk_request_and_refresh(request_id, request: gr.Request):
+    result = delete_helpdesk_request(request_id, request)
+    return result, render_helpdesk_requests(request)
 
 
 def submit_helpdesk_request(title, description, department, urgency, request: gr.Request):
@@ -1471,8 +1485,7 @@ def submit_helpdesk_request(title, description, department, urgency, request: gr
                 (uid, title, description, department, classification["priority"], classification["category"],
                  classification["assigned_team"], classification["summary"], guidance, proposal),
             )
-            inserted_row = cur.fetchone()
-            rid = _hd_row_value(inserted_row, "id", 0)
+            rid = cur.fetchone()[0]
             details = "Classification, knowledge retrieval and action proposal generated. Awaiting designated human approval."
             if recovered:
                 details += " Recovery: " + " ".join(recovered)
@@ -1504,12 +1517,12 @@ def render_helpdesk_requests(request: gr.Request):
         if _hd_is_approver(uid):
             rows = conn.execute(
                 """SELECT id,title,category,urgency,assigned_team,status,suggested_solution,proposed_action,user_id
-                FROM helpdesk_requests ORDER BY created_at DESC LIMIT 50"""
+                FROM helpdesk_requests WHERE is_deleted=FALSE ORDER BY created_at DESC LIMIT 50"""
             ).fetchall()
         else:
             rows = conn.execute(
                 """SELECT id,title,category,urgency,assigned_team,status,suggested_solution,proposed_action,user_id
-                FROM helpdesk_requests WHERE user_id=%s ORDER BY created_at DESC LIMIT 30""", (uid,)
+                FROM helpdesk_requests WHERE user_id=%s AND is_deleted=FALSE ORDER BY created_at DESC LIMIT 30""", (uid,)
             ).fetchall()
     finally:
         conn.close()
@@ -1517,16 +1530,7 @@ def render_helpdesk_requests(request: gr.Request):
         return '<div class="hd-empty">No requests yet. Submit one above to start the agent workflow.</div>'
     cards = []
     for row in rows:
-        # psycopg/dict-row connections iterate mapping keys, not column values.
-        rid = _hd_row_value(row, "id", 0)
-        title = _hd_row_value(row, "title", 1)
-        category = _hd_row_value(row, "category", 2)
-        priority = _hd_row_value(row, "urgency", 3)
-        team = _hd_row_value(row, "assigned_team", 4)
-        status = _hd_row_value(row, "status", 5)
-        guidance = _hd_row_value(row, "suggested_solution", 6)
-        proposal = _hd_row_value(row, "proposed_action", 7)
-        owner = _hd_row_value(row, "user_id", 8)
+        rid, title, category, priority, team, status, guidance, proposal, owner = row
         cards.append(
             "<article class='hd-ticket'>"
             f"<div class='hd-ticket-head'><b>#{int(rid)} · {escape(str(title))}</b><span class='hd-status'>{escape(str(status))}</span></div>"
@@ -1556,20 +1560,17 @@ def approve_helpdesk_action(request_id, request: gr.Request):
         ).fetchone()
         if not row:
             return "Request not found."
-        requester_id = int(_hd_row_value(row, "user_id", 0))
-        request_status = _hd_row_value(row, "status", 1)
-        assigned_team = _hd_row_value(row, "assigned_team", 2)
-        if requester_id == uid:
+        if int(row[0]) == uid:
             return "A requester cannot approve their own request. A different designated approver must review it."
-        if request_status != "Pending Approval":
-            return f"Request #{rid} is already {escape(str(request_status))}."
+        if row[1] != "Pending Approval":
+            return f"Request #{rid} is already {escape(str(row[1]))}."
         conn.execute(
             "UPDATE helpdesk_requests SET status='Approved - Ready for Dispatch',updated_at=CURRENT_TIMESTAMP WHERE id=%s AND status='Pending Approval'",
             (rid,),
         )
-        _hd_audit(conn, requester_id, rid, "Human approved routing", f"Approver user ID {uid} approved routing to {assigned_team}. Prototype records approval; no external ticketing API is connected.")
+        _hd_audit(conn, int(row[0]), rid, "Human approved routing", f"Approver user ID {uid} approved routing to {row[2]}. Prototype records approval; no external ticketing API is connected.")
         conn.commit()
-        return f"Request #{rid} approved and marked ready for dispatch to {escape(str(assigned_team))}. This records approval in the app; connect a ticketing-system API to send it externally."
+        return f"Request #{rid} approved and marked ready for dispatch to {escape(str(row[2]))}. This records approval in the app; connect a ticketing-system API to send it externally."
     except Exception as error:
         conn.rollback()
         print("HELPDESK APPROVAL ERROR:", repr(error), flush=True)
@@ -1598,22 +1599,18 @@ def resolve_helpdesk_request(request_id, resolution, request: gr.Request):
         ).fetchone()
         if not row:
             return "Request not found."
-        requester_id = int(_hd_row_value(row, "user_id", 0))
-        category = _hd_row_value(row, "category", 1)
-        agent_summary = _hd_row_value(row, "agent_summary", 2)
-        request_status = _hd_row_value(row, "status", 3)
-        if requester_id == uid:
+        if int(row[0]) == uid:
             return "A requester cannot verify their own resolution."
-        if request_status not in ("Approved - Ready for Dispatch", "Approved - Routed"):
+        if row[3] not in ("Approved - Ready for Dispatch", "Approved - Routed"):
             return "Approve the routing before recording a resolution."
         conn.execute(
             "UPDATE helpdesk_requests SET status='Resolved',updated_at=CURRENT_TIMESTAMP WHERE id=%s AND status IN ('Approved - Ready for Dispatch','Approved - Routed')", (rid,)
         )
         conn.execute(
             "INSERT INTO helpdesk_resolution_memory(user_id,request_id,category,issue_summary,verified_resolution,verified_by) VALUES(%s,%s,%s,%s,%s,%s)",
-            (requester_id, rid, category, agent_summary, resolution, uid),
+            (int(row[0]), rid, row[1], row[2], resolution, uid),
         )
-        _hd_audit(conn, requester_id, rid, "Human verified resolution saved", f"Verified by designated helpdesk approver user ID {uid}; saved to employee-scoped resolution memory.")
+        _hd_audit(conn, int(row[0]), rid, "Human verified resolution saved", f"Verified by designated helpdesk approver user ID {uid}; saved to employee-scoped resolution memory.")
         conn.commit()
         return f"Request #{rid} resolved. The independently verified solution was saved to the requester's resolution memory."
     except Exception as error:
@@ -1622,6 +1619,54 @@ def resolve_helpdesk_request(request_id, resolution, request: gr.Request):
         return "Resolution could not be saved. Refresh and try again."
     finally:
         conn.close()
+
+
+def delete_helpdesk_request(request_id, request: gr.Request):
+    """Soft-delete a request: requester may remove their own; approver may remove any."""
+    uid = current_user_id(request)
+    if not uid:
+        return LOGIN_AGAIN
+    try:
+        rid = int(request_id)
+    except (TypeError, ValueError, OverflowError):
+        return "Enter a valid request ID."
+
+    conn = connect_db()
+    try:
+        row = conn.execute(
+            "SELECT user_id, title, is_deleted FROM helpdesk_requests WHERE id=%s FOR UPDATE",
+            (rid,),
+        ).fetchone()
+        if not row:
+            return "Request not found."
+        owner_id = int(row["user_id"])
+        if owner_id != uid and not _hd_is_approver(uid):
+            return "You can remove only your own requests."
+        if bool(row["is_deleted"]):
+            return f"Request #{rid} has already been removed."
+
+        conn.execute(
+            """
+            UPDATE helpdesk_requests
+            SET is_deleted=TRUE, deleted_at=CURRENT_TIMESTAMP, deleted_by=%s,
+                updated_at=CURRENT_TIMESTAMP
+            WHERE id=%s AND is_deleted=FALSE
+            """,
+            (uid, rid),
+        )
+        _hd_audit(
+            conn, owner_id, rid, "Request removed",
+            f"Removed from active request lists by user ID {uid}. Request and audit history are retained.",
+        )
+        conn.commit()
+    except Exception as error:
+        conn.rollback()
+        print("HELPDESK DELETE ERROR:", repr(error), flush=True)
+        return "The request could not be removed. Refresh and try again."
+    finally:
+        conn.close()
+
+    return f"Request #{rid} was removed from the active list. Its audit history and verified resolution records were retained."
 
 
 def helpdesk_audit_trail(request: gr.Request):
@@ -1644,7 +1689,7 @@ def helpdesk_audit_trail(request: gr.Request):
     if not rows:
         return "No audit events yet."
     return "\n".join(
-        f"- **Request #{int(_hd_row_value(row, 'request_id', 0))} · {escape(str(_hd_row_value(row, 'action', 1)))}** — {escape(str(_hd_row_value(row, 'details', 2) or ''))} ({escape(str(_hd_row_value(row, 'created_at', 3)))})"
+        f"- **Request #{int(row[0])} · {escape(str(row[1]))}** — {escape(str(row[2] or ''))} ({escape(str(row[3]))})"
         for row in rows
     )
 
@@ -2609,6 +2654,7 @@ def training_refresh(request: gr.Request):
             gr.update(choices=[], value=None),
             LOGIN_AGAIN,
             LOGIN_AGAIN,
+            gr.update(value="Normal"),
         )
 
     choices = folders.training_card_choices(user_id)
@@ -2621,37 +2667,184 @@ def training_refresh(request: gr.Request):
     )
 
     summary = folders.training_summary(user_id)
-
+    selected_priority = "Normal"
+    if selected:
+        conn = connect_db()
+        try:
+            row = conn.execute(
+                "SELECT priority FROM folder_cards WHERE id=%s AND user_id=%s",
+                (int(selected), user_id),
+            ).fetchone()
+            if row and row["priority"] in ("Low", "Normal", "Medium", "High", "Critical"):
+                selected_priority = row["priority"]
+        finally:
+            conn.close()
     return (
         gr.update(choices=choices, value=selected),
         details,
         summary,
+        gr.update(value=selected_priority),
     )
+
+
+def training_search_emails(keyword, request: gr.Request):
+    """Search the signed-in user's imported emails by subject, sender or body text."""
+    user_id = current_user_id(request)
+    if not user_id:
+        return gr.update(choices=[], value=None)
+
+    term = (keyword or "").strip()
+    pattern = f"%{term}%"
+    conn = connect_db()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, subject, sender, folder, received_at
+            FROM folder_cards
+            WHERE user_id = %s
+              AND (
+                    %s = ''
+                    OR COALESCE(subject, '') ILIKE %s
+                    OR COALESCE(sender, '') ILIKE %s
+                    OR COALESCE(search_text, '') ILIKE %s
+              )
+            ORDER BY received_at DESC
+            LIMIT 300
+            """,
+            (user_id, term, pattern, pattern, pattern),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    choices = []
+    for row in rows:
+        subject = (row["subject"] or "(No subject)").strip()
+        sender = (row["sender"] or "Unknown sender").strip()
+        folder_name = (row["folder"] or "Uncategorized").strip()
+        received = str(row["received_at"] or "")[:10]
+        choices.append((
+            f"{subject} | {sender} | {folder_name} | {received} | #{row['id']}",
+            str(row["id"]),
+        ))
+    return gr.update(choices=choices, value=None)
+
+
+def training_search_folders(keyword, request: gr.Request):
+    """Filter the current user's available folder names as the user types."""
+    user_id = current_user_id(request)
+    if not user_id:
+        return gr.update(choices=[], value=None)
+    names = _visible_folder_names(user_id)
+    term = (keyword or "").strip().casefold()
+    matches = [name for name in names if not term or term in name.casefold()]
+    return gr.update(choices=matches, value=None)
 
 
 def training_select_card(card_id, request: gr.Request):
     user_id = current_user_id(request)
 
     if not user_id:
-        return LOGIN_AGAIN
+        return LOGIN_AGAIN, gr.update(value="Normal")
 
-    return folders.get_training_card(user_id, card_id)
+    details = folders.get_training_card(user_id, card_id)
+    priority = "Normal"
+    try:
+        card_id = int(card_id)
+        conn = connect_db()
+        try:
+            row = conn.execute(
+                "SELECT priority FROM folder_cards WHERE id=%s AND user_id=%s",
+                (card_id, user_id),
+            ).fetchone()
+            if row and row["priority"] in ("Low", "Normal", "Medium", "High", "Critical"):
+                priority = row["priority"]
+        finally:
+            conn.close()
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return details, gr.update(value=priority)
 
 
-def training_save_correction(
-    card_id,
-    target_folder,
-    request: gr.Request,
-):
+def training_save_correction(card_id, target_folder, target_priority, request: gr.Request):
     user_id = current_user_id(request)
-
     if not user_id:
         return LOGIN_AGAIN
 
-    return folders.correct_card(
-        user_id,
-        card_id,
-        target_folder,
+    if target_folder not in _visible_folder_names(user_id):
+        return "Please choose a valid folder from your folder list."
+    allowed_priorities = ("Low", "Normal", "Medium", "High", "Critical")
+    if target_priority not in allowed_priorities:
+        return "Please choose a valid priority."
+
+    try:
+        card_id = int(card_id)
+    except (TypeError, ValueError, OverflowError):
+        return "Please select an email first."
+
+    conn = connect_db()
+    try:
+        row = conn.execute(
+            """
+            SELECT subject, search_text, gmail_account, gmail_message_id
+            FROM folder_cards
+            WHERE id=%s AND user_id=%s
+            """,
+            (card_id, user_id),
+        ).fetchone()
+        if not row:
+            return "That email was not found in your account."
+
+        example_text = (
+            (row["subject"] or "") + " " + (row["search_text"] or "")
+        ).strip()[:2000]
+
+        conn.execute(
+            """
+            UPDATE folder_cards
+            SET folder=%s, priority=%s, is_corrected=1
+            WHERE id=%s AND user_id=%s
+            """,
+            (target_folder, target_priority, card_id, user_id),
+        )
+
+        # Keep the email's priority consistent in the message list, when
+        # this Gmail message also has a corresponding messages-table row.
+        if row["gmail_message_id"]:
+            conn.execute(
+                """
+                UPDATE messages
+                SET priority=%s
+                WHERE user_id=%s AND gmail_account=%s AND gmail_message_id=%s
+                """,
+                (target_priority, user_id, row["gmail_account"], row["gmail_message_id"]),
+            )
+
+        conn.execute(
+            """
+            INSERT INTO training_examples
+                (user_id, example_text, target_folder, target_priority, source, created_at)
+            VALUES (%s, %s, %s, %s, 'correction', %s)
+            """,
+            (
+                user_id,
+                example_text,
+                target_folder,
+                target_priority,
+                datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    return (
+        f"Correction saved! This email is now in **{target_folder}** "
+        f"with **{target_priority} priority**.\n\n"
+        "Your folder correction is saved as a private learning example. "
+        "The selected priority is saved on this email and in its training record."
     )
 
 
@@ -2728,7 +2921,7 @@ CSS_TEMPLATE = r"""
     --ms-glass: rgba(7,43,36,.72);
     --ms-glass-2: rgba(9,55,46,.78);
     --ms-border: rgba(222,255,245,.30);
-    --ms-green: #75c9f5;
+    --ms-green: #18d6a1;
     --ms-deep: rgba(4,35,29,.88);
 }
 html, body {
@@ -2953,16 +3146,16 @@ footer { display: none !important; }
 """
 
 CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE) + r"""
-/* Office-friendly refresh: calm sky blue, white surfaces and navy text. */
-:root { color-scheme: light !important; --ms-text:#18364b; --ms-muted:#587488; --ms-glass:rgba(255,255,255,.92); --ms-glass-2:rgba(247,252,255,.96); --ms-border:rgba(75,151,196,.24); --ms-green:#287eAD; --ms-deep:#eaf6fd; }
-html, body { background:#eaf6fd !important; color:#18364b !important; }
-body::before { background:radial-gradient(circle at 12% 8%,rgba(190,230,250,.68),transparent 34%),radial-gradient(circle at 90% 18%,rgba(210,237,250,.62),transparent 30%),linear-gradient(145deg,#eaf6fd,#f7fbff 55%,#e5f3fc) !important; }
-.gradio-container .block,.gradio-container .form,.gradio-container .panel { background:rgba(255,255,255,.88) !important; border:1px solid rgba(75,151,196,.20) !important; box-shadow:0 8px 28px rgba(45,103,139,.07) !important; color:#18364b !important; backdrop-filter:blur(12px); }
-.gradio-container .prose,.gradio-container .prose *,.gradio-container label,.gradio-container label span,.gradio-container .md,.gradio-container .md *,.gradio-container .markdown,.gradio-container .wrap,.gradio-container .container { color:#294e67 !important; }
-.gradio-container .prose h1,.gradio-container .prose h2,.gradio-container .prose h3 { color:#173e5b !important; }
-.gradio-container input,.gradio-container textarea,.gradio-container select { background:#f7fbff !important; color:#18364b !important; border:1px solid #c5dfef !important; }
+/* Office-friendly refresh: soft sage, cool teal and warm paper surfaces. */
+:root { color-scheme: light !important; --ms-text:#203b3b; --ms-muted:#5e7774; --ms-glass:rgba(255,255,255,.88); --ms-glass-2:rgba(246,251,248,.94); --ms-border:rgba(79,130,119,.20); --ms-green:#168f83; --ms-deep:#edf5f1; }
+html, body { background:#eaf3ef !important; color:#203b3b !important; }
+body::before { background:radial-gradient(circle at 12% 8%,rgba(190,225,211,.62),transparent 34%),radial-gradient(circle at 90% 18%,rgba(198,224,232,.55),transparent 30%),linear-gradient(145deg,#edf5f1,#f4f7f5 55%,#e8f1ee) !important; }
+.gradio-container .block,.gradio-container .form,.gradio-container .panel { background:rgba(255,255,255,.88) !important; border:1px solid rgba(73,126,115,.18) !important; box-shadow:0 8px 28px rgba(44,83,75,.07) !important; color:#203b3b !important; backdrop-filter:blur(12px); }
+.gradio-container .prose,.gradio-container .prose *,.gradio-container label,.gradio-container label span,.gradio-container .md,.gradio-container .md *,.gradio-container .markdown,.gradio-container .wrap,.gradio-container .container { color:#294746 !important; }
+.gradio-container .prose h1,.gradio-container .prose h2,.gradio-container .prose h3 { color:#173e3b !important; }
+.gradio-container input,.gradio-container textarea,.gradio-container select { background:#f7fbf9 !important; color:#203b3b !important; border:1px solid #c9ddd6 !important; }
 .gradio-container input::placeholder,.gradio-container textarea::placeholder { color:#829995 !important; }
-.gradio-container [data-testid="dropdown"] *, .gradio-container [role="option"],.gradio-container [role="listbox"] * { color:#294e67 !important; }
+.gradio-container [data-testid="dropdown"] *, .gradio-container [role="option"],.gradio-container [role="listbox"] * { color:#294746 !important; }
 .gradio-container button.primary,.gradio-container button.lg.primary { background:linear-gradient(135deg,#238f83,#176f70) !important; color:#fff !important; box-shadow:0 7px 18px rgba(35,143,131,.18) !important; }
 .gradio-container button.secondary { background:#edf5f2 !important; color:#315c57 !important; border:1px solid #d2e3dc !important; }
 .gradio-container button.secondary:hover { background:#e1efea !important; }
@@ -2972,7 +3165,7 @@ body::before { background:radial-gradient(circle at 12% 8%,rgba(190,230,250,.68)
 #ms-sidebar button.ms-nav-btn:hover { background:rgba(255,255,255,.72) !important; }
 #ms-sidebar button.ms-nav-btn.ms-nav-active { background:linear-gradient(135deg,#2b9b8d,#247a78) !important; color:#fff !important; box-shadow:0 6px 16px rgba(35,143,131,.18) !important; }
 .ms-usercard { background:rgba(255,255,255,.68) !important; border:1px solid #c9ddd5 !important; }.ms-usercard b { color:#244d48 !important; }.ms-usercard small,.ms-logout { color:#55766f !important; }
-.ms-d,.ms-d-title h1 { color:#18364b !important; }.ms-d-stat,.ms-d-panel { background:rgba(255,255,255,.88) !important; border:1px solid #d6e5df !important; box-shadow:0 7px 22px rgba(44,83,75,.06) !important; color:#294e67 !important; }.ms-d-stat strong,.ms-d-panel h3,.ms-d-frow b { color:#244d48 !important; }.ms-d-stat span,.ms-d-panel h3 small { color:#64817a !important; }.ms-d-prio>*,.ms-d-actions button { background:#f2f8f5 !important; border:1px solid #d6e5df !important; color:#315e57 !important; }.ms-d-title h1 { text-shadow:none !important; }.ms-d-title p { color:#58736e !important; }.ms-d-line { background:#35a99a !important; }
+.ms-d,.ms-d-title h1 { color:#203b3b !important; }.ms-d-stat,.ms-d-panel { background:rgba(255,255,255,.88) !important; border:1px solid #d6e5df !important; box-shadow:0 7px 22px rgba(44,83,75,.06) !important; color:#294746 !important; }.ms-d-stat strong,.ms-d-panel h3,.ms-d-frow b { color:#244d48 !important; }.ms-d-stat span,.ms-d-panel h3 small { color:#64817a !important; }.ms-d-prio>*,.ms-d-actions button { background:#f2f8f5 !important; border:1px solid #d6e5df !important; color:#315e57 !important; }.ms-d-title h1 { text-shadow:none !important; }.ms-d-title p { color:#58736e !important; }.ms-d-line { background:#35a99a !important; }
 .ms-d-search { background:rgba(255,255,255,.82) !important; border-color:#d2e2dc !important; }.ms-d-search input { color:#244541 !important; }
 .hd-ticket-list { display:grid; gap:12px; }.hd-ticket { padding:17px 18px; border:1px solid #d6e5df; border-radius:16px; background:linear-gradient(135deg,#fff,#f5faf7); box-shadow:0 5px 16px rgba(43,83,72,.05); color:#294746; }
 .hd-ticket-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; color:#1f4e49; }.hd-status { padding:5px 10px; border-radius:999px; background:#e2f2ed; color:#24766a; font-size:12px; font-weight:700; }.hd-ticket-meta { color:#64817a; font-size:13px; margin-top:6px; }.hd-ticket p { color:#3f5e58; line-height:1.55; }.hd-ticket small,.hd-empty { color:#718983; }
@@ -3494,32 +3687,62 @@ Your training examples are private to your account.
 
                 training_refresh_button = gr.Button("Refresh My Emails")
 
+                training_email_search = gr.Textbox(
+                    label="Search your emails",
+                    placeholder="Type a sender, subject, or any words from the email...",
+                    info="Matching emails appear in the selector below, like search suggestions.",
+                )
                 training_email = gr.Dropdown(
                     choices=[],
-                    label="Choose an email to correct",
+                    label="Choose a matching email",
+                    filterable=True,
+                    allow_custom_value=False,
+                )
+                training_email_search.change(
+                    training_search_emails,
+                    inputs=training_email_search,
+                    outputs=training_email,
                 )
 
                 training_details = gr.Markdown(
                     "Refresh your emails to begin."
                 )
 
+                training_priority = gr.Dropdown(
+                    choices=["Low", "Normal", "Medium", "High", "Critical"],
+                    value="Normal",
+                    label="Correct priority",
+                    filterable=True,
+                    allow_custom_value=False,
+                )
+
                 training_email.change(
                     training_select_card,
                     inputs=training_email,
-                    outputs=training_details,
+                    outputs=[training_details, training_priority],
                 )
 
+                training_folder_search = gr.Textbox(
+                    label="Search folders",
+                    placeholder="Type a folder name...",
+                    info="Folder suggestions are filtered as you type.",
+                )
                 training_folder = gr.Dropdown(
                     choices=list(folders.FOLDER_RULES.keys()) + ["Uncategorized"],
-                    value="Hackathon" if "Hackathon" in folders.FOLDER_RULES else (next(iter(folders.FOLDER_RULES.keys()), "Uncategorized")),
+                    value=None,
                     label="Correct folder",
-                    filterable=False,
+                    filterable=True,
+                    allow_custom_value=False,
                 )
-
+                training_folder_search.change(
+                    training_search_folders,
+                    inputs=training_folder_search,
+                    outputs=training_folder,
+                )
                 training_folder_refresh_button.click(refresh_custom_folder_dropdown, outputs=training_folder)
 
                 training_correct_button = gr.Button(
-                    "Save Correction and Learn",
+                    "Save Folder and Priority Correction",
                     variant="primary",
                 )
 
@@ -3527,7 +3750,7 @@ Your training examples are private to your account.
 
                 training_correct_button.click(
                     training_save_correction,
-                    inputs=[training_email, training_folder],
+                    inputs=[training_email, training_folder, training_priority],
                     outputs=training_result,
                 )
 
@@ -3563,6 +3786,7 @@ Your training examples are private to your account.
                         training_email,
                         training_details,
                         training_summary_output,
+                        training_priority,
                     ],
                 )
 
@@ -3649,7 +3873,7 @@ A calm, guided support desk for everyday office issues. Describe the problem onc
                 hd_title=gr.Textbox(label="Request title",placeholder="Example: Unable to connect to company VPN")
                 hd_description=gr.Textbox(label="Describe the issue (never include passwords or OTPs)",lines=5)
                 with gr.Row():
-                    hd_department=gr.Dropdown(choices=["General","Engineering","Human Resources","Finance","Sales","Operations","Marketing","Other"],value="General",label="Department",filterable=False)
+                    hd_department=gr.Dropdown(["General","Engineering","Human Resources","Finance","Sales","Operations","Marketing","Other"],value="General",label="Department")
                     hd_urgency=gr.Dropdown(["Low","Normal","High","Critical"],value="Normal",label="Reported urgency")
                 hd_submit=gr.Button("Analyse with Helpdesk AI Agents",variant="primary")
                 hd_result=gr.Markdown()
@@ -3659,18 +3883,32 @@ A calm, guided support desk for everyday office issues. Describe the problem onc
                 hd_requests=gr.HTML()
                 hd_refresh.click(render_helpdesk_requests,outputs=hd_requests)
                 app.load(render_helpdesk_requests,inputs=None,outputs=hd_requests)
-                gr.Markdown("### Helpdesk team approval gate\nOnly designated approvers can approve or close requests. Configure `HELPDESK_APPROVER_USER_IDS` with trusted database user IDs. A requester cannot approve their own ticket.")
-                hd_approve_id=gr.Number(label="Request ID to approve",precision=0)
-                hd_approve=gr.Button("Approve proposed routing",variant="primary")
-                hd_approve_result=gr.Markdown()
-                hd_approve.click(approve_helpdesk_action,inputs=hd_approve_id,outputs=hd_approve_result)
-                gr.Markdown("### Save a verified resolution")
-                hd_resolve_id=gr.Number(label="Approved request ID",precision=0)
-                hd_resolution=gr.Textbox(label="What actually resolved the issue?",lines=4)
-                hd_resolve=gr.Button("Save verified resolution to memory")
-                hd_resolve_result=gr.Markdown()
-                hd_resolve.click(resolve_helpdesk_request,inputs=[hd_resolve_id,hd_resolution],outputs=hd_resolve_result)
-                gr.Markdown("---\n## 3 · Audit trail")
+
+                gr.Markdown("### Remove a mistaken or unnecessary request")
+                gr.Markdown("Enter the request ID shown on its card. Employees can remove their own requests; designated approvers can remove any request. Removed requests are hidden from the active list, while audit history and verified resolutions are retained.")
+                hd_delete_id=gr.Number(label="Request ID to remove",precision=0)
+                hd_delete_button=gr.Button("Remove request")
+                hd_delete_result=gr.Markdown()
+                hd_delete_button.click(
+                    delete_helpdesk_request_and_refresh,
+                    inputs=hd_delete_id,
+                    outputs=[hd_delete_result, hd_requests],
+                )
+
+                with gr.Column(visible=False) as hd_approver_panel:
+                    gr.Markdown("### Helpdesk team approval gate\\nThese controls are visible only to designated approvers. A requester cannot approve or verify their own ticket.")
+                    hd_approve_id=gr.Number(label="Request ID to approve",precision=0)
+                    hd_approve=gr.Button("Approve proposed routing",variant="primary")
+                    hd_approve_result=gr.Markdown()
+                    hd_approve.click(approve_helpdesk_action,inputs=hd_approve_id,outputs=hd_approve_result)
+                    gr.Markdown("### Save a verified resolution")
+                    hd_resolve_id=gr.Number(label="Approved request ID",precision=0)
+                    hd_resolution=gr.Textbox(label="What actually resolved the issue?",lines=4)
+                    hd_resolve=gr.Button("Save verified resolution to memory")
+                    hd_resolve_result=gr.Markdown()
+                    hd_resolve.click(resolve_helpdesk_request,inputs=[hd_resolve_id,hd_resolution],outputs=hd_resolve_result)
+
+                gr.Markdown("---\\n## 3 · Audit trail")
                 hd_audit_refresh=gr.Button("Refresh audit trail")
                 hd_audit=gr.Markdown()
                 hd_audit_refresh.click(helpdesk_audit_trail,outputs=hd_audit)
@@ -3710,9 +3948,15 @@ A calm, guided support desk for everyday office issues. Describe the problem onc
 
     # Everything below is built for the CURRENT signed-in user on every page load.
     app.load(side_user_card, inputs=None, outputs=side_user)
+    app.load(helpdesk_approver_visibility, inputs=None, outputs=hd_approver_panel)
     app.load(dashboard, inputs=None, outputs=dashboard_output)
     app.load(folder_management_refresh, inputs=None, outputs=[folder_manage_existing, folder_manage_list, folder_manage_delete_confirm])
     app.load(refresh_custom_folder_dropdown, inputs=None, outputs=training_folder)
+    app.load(
+        training_refresh,
+        inputs=None,
+        outputs=[training_email, training_details, training_summary_output, training_priority],
+    )
 
     # Generate any reminders that became due while the app was closed.
     app.load(
