@@ -1446,7 +1446,8 @@ def helpdesk_approver_visibility(request: gr.Request):
 
 def delete_helpdesk_request_and_refresh(request_id, request: gr.Request):
     result = delete_helpdesk_request(request_id, request)
-    return result, render_helpdesk_requests(request)
+    html, status = render_helpdesk_requests("", request)
+    return result, html, status
 
 
 def submit_helpdesk_request(title, description, department, urgency, request: gr.Request):
@@ -1508,26 +1509,43 @@ def submit_helpdesk_request(title, description, department, urgency, request: gr
         return "The request could not be saved. Please try again or contact the helpdesk directly."
 
 
-def render_helpdesk_requests(request: gr.Request):
+def render_helpdesk_requests(search_term, request: gr.Request):
     uid = current_user_id(request)
     if not uid:
         return escape(LOGIN_AGAIN)
     conn = connect_db()
     try:
+        term = (search_term or "").strip()
+        pattern = f"%{term}%"
+        search_clause = """AND (
+            CAST(id AS TEXT) ILIKE %s OR COALESCE(title,'') ILIKE %s
+            OR COALESCE(category,'') ILIKE %s OR COALESCE(urgency,'') ILIKE %s
+            OR COALESCE(assigned_team,'') ILIKE %s OR COALESCE(status,'') ILIKE %s
+            OR COALESCE(suggested_solution,'') ILIKE %s OR COALESCE(proposed_action,'') ILIKE %s
+        )""" if term else ""
         if _hd_is_approver(uid):
+            params = (pattern,) * 8 if term else ()
             rows = conn.execute(
-                """SELECT id,title,category,urgency,assigned_team,status,suggested_solution,proposed_action,user_id
-                FROM helpdesk_requests WHERE is_deleted=FALSE ORDER BY created_at DESC LIMIT 50"""
+                f"""SELECT id,title,category,urgency,assigned_team,status,suggested_solution,proposed_action,user_id
+                FROM helpdesk_requests WHERE is_deleted=FALSE {search_clause}
+                ORDER BY created_at DESC LIMIT 100""", params
             ).fetchall()
         else:
+            params = (uid,) + ((pattern,) * 8 if term else ())
             rows = conn.execute(
-                """SELECT id,title,category,urgency,assigned_team,status,suggested_solution,proposed_action,user_id
-                FROM helpdesk_requests WHERE user_id=%s AND is_deleted=FALSE ORDER BY created_at DESC LIMIT 30""", (uid,)
+                f"""SELECT id,title,category,urgency,assigned_team,status,suggested_solution,proposed_action,user_id
+                FROM helpdesk_requests WHERE user_id=%s AND is_deleted=FALSE {search_clause}
+                ORDER BY created_at DESC LIMIT 100""", params
             ).fetchall()
     finally:
         conn.close()
+    term = (search_term or "").strip()
     if not rows:
-        return '<div class="hd-empty">No requests yet. Submit one above to start the agent workflow.</div>'
+        if term:
+            return (f'<div class="hd-empty">No results found for <b>{escape(term)}</b>. Try another keyword, request ID, category, or status.</div>',
+                    f"No helpdesk requests match **{escape(term)}**. Search is not case-sensitive.")
+        return ('<div class="hd-empty">No requests yet. Submit one above to start the agent workflow.</div>',
+                "No requests yet. Submit a request above to start the agent workflow.")
     cards = []
     for row in rows:
         rid, title, category, priority, team, status, guidance, proposal, owner = row
@@ -1540,7 +1558,9 @@ def render_helpdesk_requests(request: gr.Request):
             + (f"<small>Employee account ID: {int(owner)}</small>" if _hd_is_approver(uid) else "")
             + "</article>"
         )
-    return "<div class='hd-ticket-list'>" + "".join(cards) + "</div>"
+    html = "<div class='hd-ticket-list'>" + "".join(cards) + "</div>"
+    status = f"Showing **{len(rows)}** helpdesk request(s)." if not term else f"Found **{len(rows)}** request(s) matching **{escape(term)}**."
+    return html, status
 
 
 def approve_helpdesk_action(request_id, request: gr.Request):
@@ -2688,12 +2708,13 @@ def training_refresh(request: gr.Request):
 
 
 def training_search_emails(keyword, request: gr.Request):
-    """Search the signed-in user's imported emails by subject, sender or body text."""
+    """Case-insensitive Gmail-style search across the signed-in user's imported emails."""
     user_id = current_user_id(request)
     if not user_id:
-        return gr.update(choices=[], value=None)
+        return gr.update(choices=[], value=None), "Please sign in again to search your emails."
 
     term = (keyword or "").strip()
+    # PostgreSQL ILIKE makes HOD, hod and Hod equivalent.
     pattern = f"%{term}%"
     conn = connect_db()
     try:
@@ -2709,7 +2730,7 @@ def training_search_emails(keyword, request: gr.Request):
                     OR COALESCE(search_text, '') ILIKE %s
               )
             ORDER BY received_at DESC
-            LIMIT 300
+            LIMIT 100
             """,
             (user_id, term, pattern, pattern, pattern),
         ).fetchall()
@@ -2726,19 +2747,31 @@ def training_search_emails(keyword, request: gr.Request):
             f"{subject} | {sender} | {folder_name} | {received} | #{row['id']}",
             str(row["id"]),
         ))
-    return gr.update(choices=choices, value=None)
+    if not term:
+        message = f"Showing your latest {len(choices)} imported emails. Start typing to narrow the results."
+    elif choices:
+        message = f"{len(choices)} matching email(s) found for **{escape(term)}**. Select one from the suggestions below."
+    else:
+        message = f"No results found for **{escape(term)}**. Try another sender, subject, or keyword."
+    return gr.update(choices=choices, value=None), message
 
 
 def training_search_folders(keyword, request: gr.Request):
-    """Filter the current user's available folder names as the user types."""
+    """Case-insensitive folder suggestions with visible no-results feedback."""
     user_id = current_user_id(request)
     if not user_id:
-        return gr.update(choices=[], value=None)
+        return gr.update(choices=[], value=None), "Please sign in again to search folders."
     names = _visible_folder_names(user_id)
-    term = (keyword or "").strip().casefold()
-    matches = [name for name in names if not term or term in name.casefold()]
-    return gr.update(choices=matches, value=None)
-
+    term = (keyword or "").strip()
+    folded = term.casefold()
+    matches = [name for name in names if not term or folded in name.casefold()]
+    if term and not matches:
+        message = f"No folders found for **{escape(term)}**. Check the spelling or create the folder above."
+    elif term:
+        message = f"{len(matches)} matching folder(s). Choose one from the suggestions."
+    else:
+        message = f"{len(matches)} folders available. Start typing to filter."
+    return gr.update(choices=matches, value=None), message
 
 def training_select_card(card_id, request: gr.Request):
     user_id = current_user_id(request)
@@ -3146,6 +3179,13 @@ footer { display: none !important; }
 """
 
 CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE) + r"""
+/* Wide Gmail-style search inputs and clear result feedback. */
+.gradio-container .ms-gmail-search input { min-height:54px !important; border-radius:18px !important; padding:14px 18px !important; font-size:16px !important; background:#fff !important; border:1px solid #cbddea !important; box-shadow:0 2px 8px rgba(47,105,145,.06) !important; }
+.gradio-container .ms-gmail-search { width:100% !important; }
+.gradio-container .ms-gmail-results { width:100% !important; padding:8px 4px !important; color:#526b7c !important; font-size:14px !important; }
+.gradio-container .ms-gmail-picker { width:100% !important; }
+.gradio-container .ms-gmail-picker [data-testid="dropdown"] { min-height:48px !important; }
+
 /* Office-friendly refresh: soft sage, cool teal and warm paper surfaces. */
 :root { color-scheme: light !important; --ms-text:#203b3b; --ms-muted:#5e7774; --ms-glass:rgba(255,255,255,.88); --ms-glass-2:rgba(246,251,248,.94); --ms-border:rgba(79,130,119,.20); --ms-green:#168f83; --ms-deep:#edf5f1; }
 html, body { background:#eaf3ef !important; color:#203b3b !important; }
@@ -3689,19 +3729,22 @@ Your training examples are private to your account.
 
                 training_email_search = gr.Textbox(
                     label="Search your emails",
-                    placeholder="Type a sender, subject, or any words from the email...",
-                    info="Matching emails appear in the selector below, like search suggestions.",
+                    placeholder="⌕  Search mail — sender, subject, or any words in the email...",
+                    info="Search is not case-sensitive. For example, HOD and hod return the same matches.",
+                    elem_classes=["ms-gmail-search"],
                 )
+                training_email_search_status = gr.Markdown("Start typing to search your imported emails.", elem_classes=["ms-gmail-results"])
                 training_email = gr.Dropdown(
                     choices=[],
                     label="Choose a matching email",
                     filterable=True,
                     allow_custom_value=False,
+                    elem_classes=["ms-gmail-picker"],
                 )
                 training_email_search.change(
                     training_search_emails,
                     inputs=training_email_search,
-                    outputs=training_email,
+                    outputs=[training_email, training_email_search_status],
                 )
 
                 training_details = gr.Markdown(
@@ -3712,7 +3755,8 @@ Your training examples are private to your account.
                     choices=["Low", "Normal", "Medium", "High", "Critical"],
                     value="Normal",
                     label="Correct priority",
-                    filterable=True,
+                    info="Choose the correct priority for this email.",
+                    filterable=False,
                     allow_custom_value=False,
                 )
 
@@ -3724,20 +3768,23 @@ Your training examples are private to your account.
 
                 training_folder_search = gr.Textbox(
                     label="Search folders",
-                    placeholder="Type a folder name...",
-                    info="Folder suggestions are filtered as you type.",
+                    placeholder="⌕  Search folders...",
+                    info="Folder search is not case-sensitive.",
+                    elem_classes=["ms-gmail-search"],
                 )
+                training_folder_search_status = gr.Markdown("Start typing to find a folder.", elem_classes=["ms-gmail-results"])
                 training_folder = gr.Dropdown(
                     choices=list(folders.FOLDER_RULES.keys()) + ["Uncategorized"],
                     value=None,
                     label="Correct folder",
                     filterable=True,
                     allow_custom_value=False,
+                    elem_classes=["ms-gmail-picker"],
                 )
                 training_folder_search.change(
                     training_search_folders,
                     inputs=training_folder_search,
-                    outputs=training_folder,
+                    outputs=[training_folder, training_folder_search_status],
                 )
                 training_folder_refresh_button.click(refresh_custom_folder_dropdown, outputs=training_folder)
 
@@ -3880,9 +3927,17 @@ A calm, guided support desk for everyday office issues. Describe the problem onc
                 hd_submit.click(submit_helpdesk_request,inputs=[hd_title,hd_description,hd_department,hd_urgency],outputs=hd_result)
                 gr.Markdown("---\n## 2 · My requests")
                 hd_refresh=gr.Button("Refresh requests")
+                hd_search=gr.Textbox(
+                    label="Search helpdesk requests",
+                    placeholder="⌕  Search by request ID, title, category, team, priority, or status...",
+                    info="Search is not case-sensitive. HOD and hod are treated the same.",
+                    elem_classes=["ms-gmail-search"],
+                )
+                hd_search_status=gr.Markdown("Search your requests by keyword or request ID.", elem_classes=["ms-gmail-results"])
                 hd_requests=gr.HTML()
-                hd_refresh.click(render_helpdesk_requests,outputs=hd_requests)
-                app.load(render_helpdesk_requests,inputs=None,outputs=hd_requests)
+                hd_refresh.click(render_helpdesk_requests,inputs=hd_search,outputs=[hd_requests, hd_search_status])
+                hd_search.input(render_helpdesk_requests,inputs=hd_search,outputs=[hd_requests, hd_search_status])
+                app.load(render_helpdesk_requests,inputs=hd_search,outputs=[hd_requests, hd_search_status])
 
                 gr.Markdown("### Remove a mistaken or unnecessary request")
                 gr.Markdown("Enter the request ID shown on its card. Employees can remove their own requests; designated approvers can remove any request. Removed requests are hidden from the active list, while audit history and verified resolutions are retained.")
@@ -3892,7 +3947,7 @@ A calm, guided support desk for everyday office issues. Describe the problem onc
                 hd_delete_button.click(
                     delete_helpdesk_request_and_refresh,
                     inputs=hd_delete_id,
-                    outputs=[hd_delete_result, hd_requests],
+                    outputs=[hd_delete_result, hd_requests, hd_search_status],
                 )
 
                 with gr.Column(visible=False) as hd_approver_panel:
