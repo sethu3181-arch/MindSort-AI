@@ -2297,13 +2297,23 @@ def fetch_and_organize_gmail(
         with ThreadPoolExecutor(max_workers=min(16, max(1, len(candidates)))) as pool:
             futures = [(mid, pool.submit(_download, mid)) for mid in candidates]
 
+            # One database round-trip replaces one query per message. This is
+            # substantially faster for inboxes with many already-imported emails.
             has_card_ids = set()
-            for mid in candidates:
+            if candidates:
                 try:
-                    if folders.has_card(cursor, user_id, email, mid):
-                        has_card_ids.add(mid)
+                    cursor.execute(
+                        "SELECT gmail_message_id FROM folder_cards "
+                        "WHERE user_id=%s AND gmail_account=%s AND gmail_message_id = ANY(%s)",
+                        (user_id, email, candidates),
+                    )
+                    has_card_ids = {
+                        row["gmail_message_id"] if not isinstance(row, (tuple, list)) else row[0]
+                        for row in cursor.fetchall()
+                    }
                 except Exception as card_error:
-                    print("HAS_CARD ERROR:", repr(card_error), flush=True)
+                    print("BATCH HAS_CARD LOOKUP ERROR:", repr(card_error), flush=True)
+                    conn.rollback()
 
             for mid, future in futures:
                 item = future.result()
@@ -3207,10 +3217,31 @@ footer { display: none !important; }
 CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE) + r"""
 /* Wide Gmail-style search inputs and clear result feedback. */
 .gradio-container .ms-gmail-search input { min-height:54px !important; border-radius:18px !important; padding:14px 18px !important; font-size:16px !important; background:#fff !important; border:1px solid #cbddea !important; box-shadow:0 2px 8px rgba(47,105,145,.06) !important; }
-.gradio-container .ms-gmail-search { width:100% !important; }
-.gradio-container .ms-gmail-results { width:100% !important; padding:8px 4px !important; color:#526b7c !important; font-size:14px !important; }
+.gradio-container .ms-gmail-search { width:100% !important; min-width:100% !important; display:block !important; }
+.gradio-container .ms-gmail-search > div { width:100% !important; }
+.gradio-container .ms-gmail-results { width:100% !important; padding:10px 12px !important; color:#526b7c !important; font-size:14px !important; background:rgba(235,246,255,.72) !important; border-radius:12px !important; }
 .gradio-container .ms-gmail-picker { width:100% !important; }
 .gradio-container .ms-gmail-picker [data-testid="dropdown"] { min-height:48px !important; }
+/* Search suggestions are displayed as visible selectable rows, not a collapsed dropdown. */
+.gradio-container .ms-gmail-suggestions { width:100% !important; background:#fff !important; border:1px solid #d8e6ef !important; border-radius:16px !important; padding:12px 16px !important; }
+.gradio-container .ms-gmail-suggestions label { display:flex !important; align-items:flex-start !important; width:100% !important; padding:10px 12px !important; margin:4px 0 !important; border:1px solid #e5edf3 !important; border-radius:10px !important; background:#f8fbfd !important; }
+.gradio-container .ms-gmail-suggestions label:hover { background:#edf7fc !important; }
+.gradio-container .ms-gmail-suggestions input { margin-top:4px !important; }
+/* Gradio Radio choices must remain expanded as a Gmail-like suggestion list. */
+.gradio-container .ms-gmail-suggestions,
+.gradio-container .ms-gmail-suggestions > div,
+.gradio-container .ms-gmail-suggestions fieldset,
+.gradio-container .ms-gmail-suggestions .wrap,
+.gradio-container .ms-gmail-suggestions [role="radiogroup"] {
+    width:100% !important; max-height:none !important; height:auto !important;
+    min-height:0 !important; overflow:visible !important; display:flex !important;
+    flex-direction:column !important; gap:6px !important;
+}
+.gradio-container .ms-gmail-suggestions label {
+    min-height:42px !important; flex:0 0 auto !important; white-space:normal !important;
+    overflow:visible !important; line-height:1.35 !important; cursor:pointer !important;
+}
+.gradio-container .ms-gmail-suggestions label span { white-space:normal !important; overflow-wrap:anywhere !important; }
 
 /* Office-friendly refresh: soft sage, cool teal and warm paper surfaces. */
 :root { color-scheme: light !important; --ms-text:#203b3b; --ms-muted:#5e7774; --ms-glass:rgba(255,255,255,.88); --ms-glass-2:rgba(246,251,248,.94); --ms-border:rgba(79,130,119,.20); --ms-green:#168f83; --ms-deep:#edf5f1; }
@@ -3644,12 +3675,29 @@ or modify your Gmail messages. Importing does not run summarization.
                     "Fetch and organize inbox",
                     variant="primary",
                 )
+                fetch_status = gr.Markdown(
+                    "Ready. Choose an inbox and click once; progress will appear here.",
+                    elem_classes=["ms-gmail-results"],
+                )
                 fetch_output = gr.Markdown()
 
-                fetch_button.click(
+                # First update the status immediately (without waiting in the
+                # long-running queue), then run one serialized import. Gradio's
+                # full progress indicator remains visible while Gmail responds.
+                fetch_started_event = fetch_button.click(
+                    lambda: "⏳ Connecting to Gmail… Fetch started. Please wait; do not click again.",
+                    outputs=fetch_status,
+                    queue=False,
+                )
+                fetch_started_event.then(
                     fetch_and_organize_gmail,
                     inputs=[fetch_account, email_count],
                     outputs=fetch_output,
+                    concurrency_limit=1,
+                    show_progress="full",
+                ).then(
+                    lambda: "✓ Fetch finished. See the import summary below.",
+                    outputs=fetch_status,
                 )
 
             # ----------------------------------------------------
@@ -3756,19 +3804,17 @@ Your training examples are private to your account.
                 training_email_search = gr.Textbox(
                     label="Search your emails",
                     placeholder="⌕  Search mail — sender, subject, or any words in the email...",
-                    info="Search is not case-sensitive. For example, HOD and hod return the same matches.",
+                    info="Case-insensitive search: HOD, hod and Hod return the same matches.",
                     elem_classes=["ms-gmail-search"],
                 )
                 training_email_search_status = gr.Markdown("Start typing to search your imported emails.", elem_classes=["ms-gmail-results"])
-                training_email = gr.Dropdown(
+                training_email = gr.Radio(
                     choices=[],
-                    label="Choose a matching email",
-                    filterable=True,
-                    allow_custom_value=False,
+                    label="Choose an email from the matching results",
                     interactive=True,
-                    elem_classes=["ms-gmail-picker"],
+                    elem_classes=["ms-gmail-suggestions"],
                 )
-                training_email_search.change(
+                training_email_search.input(
                     training_search_emails,
                     inputs=training_email_search,
                     outputs=[training_email, training_email_search_status],
@@ -3800,15 +3846,14 @@ Your training examples are private to your account.
                     elem_classes=["ms-gmail-search"],
                 )
                 training_folder_search_status = gr.Markdown("Start typing to find a folder.", elem_classes=["ms-gmail-results"])
-                training_folder = gr.Dropdown(
+                training_folder = gr.Radio(
                     choices=list(folders.FOLDER_RULES.keys()) + ["Uncategorized"],
                     value=None,
-                    label="Correct folder",
-                    filterable=True,
-                    allow_custom_value=False,
-                    elem_classes=["ms-gmail-picker"],
+                    label="Choose the correct folder",
+                    interactive=True,
+                    elem_classes=["ms-gmail-suggestions"],
                 )
-                training_folder_search.change(
+                training_folder_search.input(
                     training_search_folders,
                     inputs=training_folder_search,
                     outputs=[training_folder, training_folder_search_status],
@@ -3957,7 +4002,7 @@ A calm, guided support desk for everyday office issues. Describe the problem onc
                 hd_search=gr.Textbox(
                     label="Search helpdesk requests",
                     placeholder="⌕  Search by request ID, title, category, team, priority, or status...",
-                    info="Search is not case-sensitive. HOD and hod are treated the same.",
+                    info="Case-insensitive search: HOD, hod and Hod return the same matches.",
                     elem_classes=["ms-gmail-search"],
                 )
                 hd_search_status=gr.Markdown("Search your requests by keyword or request ID.", elem_classes=["ms-gmail-results"])
