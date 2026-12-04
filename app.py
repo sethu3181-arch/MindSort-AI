@@ -2666,6 +2666,29 @@ def who_am_i(request: gr.Request):
 # 15. PERSONAL TRAINING CENTER HANDLERS
 # ============================================================
 
+def _training_card_id(value):
+    """Accept either a numeric card ID or a visible dropdown label ending in #ID."""
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        import re
+        match = re.search(r"#(\d+)\s*$", str(value))
+        return int(match.group(1)) if match else None
+
+
+def _training_card_labels(rows):
+    """Use plain string choices for reliable rendering in Gradio 6 Dropdowns."""
+    labels = []
+    for item in rows:
+        if isinstance(item, (tuple, list)) and len(item) >= 2:
+            labels.append(str(item[0]))
+        else:
+            labels.append(str(item))
+    return labels
+
+
 def training_refresh(request: gr.Request):
     user_id = current_user_id(request)
 
@@ -2677,23 +2700,25 @@ def training_refresh(request: gr.Request):
             gr.update(value="Normal"),
         )
 
-    choices = folders.training_card_choices(user_id)
-    selected = choices[0][1] if choices else None
+    raw_choices = folders.training_card_choices(user_id)
+    choices = _training_card_labels(raw_choices)
+    selected = choices[0] if choices else None
+    selected_id = _training_card_id(selected)
 
     details = (
-        folders.get_training_card(user_id, selected)
-        if selected
+        folders.get_training_card(user_id, selected_id)
+        if selected_id
         else "No imported emails found yet. Fetch your Gmail inbox first."
     )
 
     summary = folders.training_summary(user_id)
     selected_priority = "Normal"
-    if selected:
+    if selected_id:
         conn = connect_db()
         try:
             row = conn.execute(
                 "SELECT priority FROM folder_cards WHERE id=%s AND user_id=%s",
-                (int(selected), user_id),
+                (selected_id, user_id),
             ).fetchone()
             if row and row["priority"] in ("Low", "Normal", "Medium", "High", "Critical"):
                 selected_priority = row["priority"]
@@ -2737,16 +2762,16 @@ def training_search_emails(keyword, request: gr.Request):
     finally:
         conn.close()
 
+    # Gradio 6 can render tuple-valued dropdown updates inconsistently in some
+    # deployed browser sessions. Use visible string choices and recover the ID
+    # from the trailing #ID when the user selects an item.
     choices = []
     for row in rows:
         subject = (row["subject"] or "(No subject)").strip()
         sender = (row["sender"] or "Unknown sender").strip()
         folder_name = (row["folder"] or "Uncategorized").strip()
         received = str(row["received_at"] or "")[:10]
-        choices.append((
-            f"{subject} | {sender} | {folder_name} | {received} | #{row['id']}",
-            str(row["id"]),
-        ))
+        choices.append(f"{subject} | {sender} | {folder_name} | {received} | #{row['id']}")
     if not term:
         message = f"Showing your latest {len(choices)} imported emails. Start typing to narrow the results."
     elif choices:
@@ -2779,10 +2804,12 @@ def training_select_card(card_id, request: gr.Request):
     if not user_id:
         return LOGIN_AGAIN, gr.update(value="Normal")
 
+    card_id = _training_card_id(card_id)
+    if not card_id:
+        return "Choose an email from the suggestions above.", gr.update(value="Normal")
     details = folders.get_training_card(user_id, card_id)
     priority = "Normal"
     try:
-        card_id = int(card_id)
         conn = connect_db()
         try:
             row = conn.execute(
@@ -2809,10 +2836,9 @@ def training_save_correction(card_id, target_folder, target_priority, request: g
     if target_priority not in allowed_priorities:
         return "Please choose a valid priority."
 
-    try:
-        card_id = int(card_id)
-    except (TypeError, ValueError, OverflowError):
-        return "Please select an email first."
+    card_id = _training_card_id(card_id)
+    if not card_id:
+        return "Please select an email from the matching suggestions first."
 
     conn = connect_db()
     try:
@@ -3739,6 +3765,7 @@ Your training examples are private to your account.
                     label="Choose a matching email",
                     filterable=True,
                     allow_custom_value=False,
+                    interactive=True,
                     elem_classes=["ms-gmail-picker"],
                 )
                 training_email_search.change(
