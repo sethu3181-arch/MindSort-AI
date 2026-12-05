@@ -249,6 +249,9 @@ def setup_database():
             unpublished_at TIMESTAMP,
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+        # Upgrade an older shared-knowledge table before creating indexes.
+        # CREATE TABLE IF NOT EXISTS does not add columns to an existing table.
+        conn.execute("ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_helpdesk_shared_active_category ON helpdesk_shared_knowledge(is_active, category, published_at DESC)")
         conn.execute("""CREATE TABLE IF NOT EXISTS helpdesk_audit_log (
             id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, request_id BIGINT NOT NULL
