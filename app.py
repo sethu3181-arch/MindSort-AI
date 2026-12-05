@@ -2110,60 +2110,90 @@ def helpdesk_audit_trail(request: gr.Request):
 # ============================================================
 
 def dashboard(request: gr.Request):
-    # Home dashboard (glass / emerald template). Always built for the CURRENT user.
     user_id = current_user_id(request)
-
     if not user_id:
         return f"<div class='ms-d-empty'>{escape(LOGIN_AGAIN)}</div>"
 
     generate_task_notifications(user_id)
-    df = read_df(
-        "SELECT is_task, category, priority FROM messages WHERE user_id = %s",
-        (user_id,),
-    )
-    personal = read_df(
-        "SELECT id, status FROM user_tasks WHERE user_id = %s",
-        (user_id,),
-    )
-    notification_df = read_df(
-        "SELECT id, is_read FROM task_notifications WHERE user_id = %s",
-        (user_id,),
-    )
+    today = local_today()
+    week_start = today - timedelta(days=today.weekday())
 
-    # Dashboard email totals and folder rows must use the adaptive folder_cards
-    # table (the actual folder assignment source), not messages.category.
-    # Aggregate across this user's connected Gmail accounts only.
+    df = read_df("SELECT is_task, category, priority FROM messages WHERE user_id = %s", (user_id,))
+    personal = read_df("SELECT id, status FROM user_tasks WHERE user_id = %s", (user_id,))
+    notification_df = read_df("SELECT id, is_read FROM task_notifications WHERE user_id = %s", (user_id,))
+
     folder_counts_df = read_df(
-        "SELECT folder, COUNT(*) AS n FROM folder_cards "
-        "WHERE user_id = %s GROUP BY folder",
+        "SELECT folder, COUNT(*) AS n FROM folder_cards WHERE user_id = %s GROUP BY folder",
         (user_id,),
     )
     folder_counts = (
-        {str(row["folder"] or "Uncategorized"): int(row["n"])
-         for _, row in folder_counts_df.iterrows()}
+        {str(row["folder"] or "Uncategorized"): int(row["n"]) for _, row in folder_counts_df.iterrows()}
         if not folder_counts_df.empty else {}
     )
     total = sum(folder_counts.values())
     organized_count = sum(
-        count for folder_name, count in folder_counts.items()
-        if str(folder_name).strip().lower() not in {"uncategorized", "unknown", ""}
+        count for name, count in folder_counts.items()
+        if str(name).strip().lower() not in {"uncategorized", "unknown", ""}
     )
     coverage = round((organized_count / total) * 100) if total else 0
-
     email_tasks = df[df["is_task"] == "Yes"] if not df.empty else pd.DataFrame()
     personal_total = len(personal)
     personal_completed = int((personal["status"] == "Completed").sum()) if not personal.empty else 0
     personal_pending = personal_total - personal_completed
     unread = int((notification_df["is_read"] == False).sum()) if not notification_df.empty else 0  # noqa: E712
+    priority_counts = df["priority"].fillna("Normal").value_counts().to_dict() if not df.empty else {}
 
-    # Priority insights remain based on the messages table.
-    priority_counts = (
-        df["priority"].fillna("Normal").value_counts().to_dict()
-        if not df.empty else {}
+    conn = connect_db()
+    try:
+        connected_accounts = 0  # resolved below using live, restorable OAuth credentials
+        corrections_learned = int(conn.execute(
+            "SELECT COUNT(*) AS n FROM training_examples WHERE user_id=%s AND source='correction'",
+            (user_id,),
+        ).fetchone()["n"])
+        emails_this_week = int(conn.execute(
+            """SELECT COUNT(*) AS n FROM messages
+               WHERE user_id=%s AND gmail_message_id IS NOT NULL AND created_at >= %s""",
+            (user_id, week_start.isoformat()),
+        ).fetchone()["n"])
+        high_priority_emails = int(conn.execute(
+            """SELECT COUNT(*) AS n FROM messages
+               WHERE user_id=%s AND priority='High' AND gmail_message_id IS NOT NULL AND completed=0""",
+            (user_id,),
+        ).fetchone()["n"])
+        top_personal_tasks = conn.execute(
+            """SELECT title, priority, due_date FROM user_tasks
+               WHERE user_id=%s AND status <> 'Completed'
+               ORDER BY CASE priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1
+                                      WHEN 'Low' THEN 2 ELSE 3 END,
+                        due_date NULLS LAST, id DESC LIMIT 3""",
+            (user_id,),
+        ).fetchall()
+        top_email_tasks = conn.execute(
+            """SELECT message, priority, deadline FROM messages
+               WHERE user_id=%s AND is_task='Yes' AND completed=0
+               ORDER BY CASE priority WHEN 'High' THEN 0 WHEN 'Medium' THEN 1
+                                      WHEN 'Low' THEN 2 ELSE 3 END,
+                        id DESC LIMIT 3""",
+            (user_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    connected_accounts = sum(
+        1 for slot in GMAIL_SLOTS if load_gmail_connection(user_id, slot)
     )
 
+    # Estimate only: assume 20 seconds of manual sorting avoided per imported
+    # email organized this week. The UI labels this as an estimate.
+    saved_seconds = emails_this_week * 20
+    if saved_seconds >= 3600:
+        time_saved_label = f"{saved_seconds / 3600:.1f} hr"
+    elif saved_seconds >= 60:
+        time_saved_label = f"{round(saved_seconds / 60)} min"
+    else:
+        time_saved_label = f"{saved_seconds} sec"
+
     username = escape(display_name(current_username(request)) or "there")
-    pending_count = personal_pending
     primary_gmail = load_gmail_connection(user_id, GMAIL_SLOTS[0])
     gmail_home_status = (
         f"<span class='ms-d-gmail-status connected'>● Gmail connected · {escape(primary_gmail['email'])}</span>"
@@ -2171,6 +2201,58 @@ def dashboard(request: gr.Request):
         "<span class='ms-d-gmail-status disconnected'>● Gmail not connected</span>"
     )
     gmail_action_label = "Gmail Connected" if primary_gmail else "Connect Gmail"
+
+    if top_personal_tasks:
+        task = top_personal_tasks[0]
+        due_value = task["due_date"]
+        due_label = "No deadline"
+        if pd.notna(due_value):
+            try:
+                due_parsed = due_value if isinstance(due_value, date) else date.fromisoformat(str(due_value)[:10])
+                due_label = due_parsed.strftime("%d %b %Y")
+            except (TypeError, ValueError):
+                due_label = str(due_value)[:30]
+        focus_html = (
+            f"<strong>{escape(str(task['title']))}</strong>"
+            f"<span>{escape(str(task['priority'] or 'Normal'))} priority · Due {escape(due_label)} · Personal task</span>"
+        )
+    elif top_email_tasks:
+        task = top_email_tasks[0]
+        raw_message = str(task["message"] or "")
+        subject_line = next((line for line in raw_message.splitlines() if line.lower().startswith("subject:")), "")
+        focus_title = subject_line.split(":", 1)[1].strip() if subject_line else raw_message[:110]
+        focus_html = (
+            f"<strong>{escape(focus_title[:140])}</strong>"
+            f"<span>{escape(str(task['priority'] or 'Normal'))} priority · {escape(str(task['deadline'] or 'Deadline not specified'))} · Extracted from email</span>"
+        )
+    else:
+        focus_html = "<strong>No pending task needs your attention.</strong><span>You're all caught up. Add a task or organize a new inbox.</span>"
+
+    hour = datetime.now(INDIA_TZ).hour
+    greeting = "morning" if hour < 12 else "afternoon" if hour < 17 else "evening"
+    tasks_on_radar = len(email_tasks) + personal_pending
+    brief_html = f"""
+      <section class="ms-d-brief">
+        <div class="ms-d-brief-head">
+          <div>
+            <span class="ms-d-brief-kicker">YOUR DAILY AI BRIEF · {today.strftime('%A, %d %b')}</span>
+            <h2>Good {greeting}, {username}.</h2>
+            <p>Here's what deserves your attention today.</p>
+          </div>
+          <span class="ms-d-brief-icon">✦</span>
+        </div>
+        <div class="ms-d-brief-stats">
+          <div><strong>{emails_this_week:,}</strong><span>Emails organised this week</span></div>
+          <div><strong>{tasks_on_radar:,}</strong><span>Tasks on your radar</span></div>
+          <div><strong>{high_priority_emails:,}</strong><span>High-priority emails</span></div>
+        </div>
+        <div class="ms-d-focus">
+          <span>YOUR NEXT FOCUS</span>
+          {focus_html}
+        </div>
+        <div class="ms-d-brief-note">Built from your organised emails and task list · Your information stays private to your account</div>
+      </section>
+    """
 
     folder_order = ["Study", "Hackathon", "Work", "Events", "Home"]
     folder_icons = {"Study": "📘", "Hackathon": "💌", "Work": "💼", "Events": "📅", "Home": "🏠"}
@@ -2183,17 +2265,15 @@ def dashboard(request: gr.Request):
         f"<b>{int(folder_counts.get(name, 0))}</b><span class='ms-d-chev'>›</span></div>"
         for name in folder_order
     )
-
     priority_order = [("High", "high"), ("Medium", "medium"), ("Low", "low"), ("Normal", "normal")]
     priority_rows = "".join(
         f"<div class='ms-d-prow'><span class='ms-d-dot {css}'></span><span>{label}</span>"
         f"<b>{int(priority_counts.get(label, 0))}</b></div>"
         for label, css in priority_order
     ) if total else "<div class='ms-d-empty'>No inbox messages yet. Connect Gmail to see priority insights.</div>"
-
     badge = f"<span class='ms-d-badge'>{unread}</span>" if unread else ""
 
-    return f'''<section class="ms-d">
+    return f"""<section class="ms-d">
   <header class="ms-d-top">
     <div class="ms-d-title">
       <h1>Welcome back, {username}! <span class="wave">👋</span></h1>
@@ -2210,14 +2290,21 @@ def dashboard(request: gr.Request):
     </div>
   </header>
 
+  {brief_html}
+
   <div class="ms-d-grid">
     <div class="ms-d-left">
       <div class="ms-d-stats">
         <article class="ms-d-stat"><div class="ic">✉️</div><strong>{total:,}</strong><span>Total Messages</span></article>
         <article class="ms-d-stat"><div class="ic">✅</div><strong>{organized_count:,}</strong><span>Organized</span></article>
         <article class="ms-d-stat"><div class="ic">🎯</div><strong>{coverage}%</strong><span>Folder Coverage</span></article>
-        <article class="ms-d-stat"><div class="ic">🔔</div><strong>{pending_count:,}</strong><span>Pending Tasks</span></article>
+        <article class="ms-d-stat"><div class="ic">🔔</div><strong>{personal_pending:,}</strong><span>Pending Tasks</span></article>
+        <article class="ms-d-stat"><div class="ic">⏱️</div><strong>{time_saved_label}</strong><span>Time Saved · Est.</span></article>
+        <article class="ms-d-stat"><div class="ic">🧩</div><strong>{len(email_tasks):,}</strong><span>Tasks Extracted</span></article>
+        <article class="ms-d-stat"><div class="ic">📬</div><strong>{connected_accounts}/2</strong><span>Gmail Accounts</span></article>
+        <article class="ms-d-stat"><div class="ic">🧠</div><strong>{corrections_learned:,}</strong><span>Corrections Learned</span></article>
       </div>
+      <div class="ms-d-metric-note">Time saved is estimated at 20 seconds per email organised this week. Corrections learned counts saved folder corrections; it is not a model-accuracy score.</div>
       <section class="ms-d-panel">
         <h3><span class="bolt">⚡</span> Quick Actions</h3>
         <div class="ms-d-actions">
@@ -2241,7 +2328,7 @@ def dashboard(request: gr.Request):
     </aside>
   </div>
   <div class="ms-d-foot">Updated when you refresh the dashboard · Your data remains private to your account</div>
-</section>'''
+</section>"""
 
 
 # ============================================================
@@ -3569,6 +3656,32 @@ footer { display: none !important; }
 .ms-d-dot.high { background: #f87171; } .ms-d-dot.medium { background: #fbbf24; } .ms-d-dot.low { background: #34d399; }
 .ms-d-foot, .ms-d-empty { margin-top: 18px; text-align: center; font-size: 12px; color: #dff3e7; }
 
+/* ---------- Daily AI Brief ---------- */
+.ms-d-brief {
+    position: relative; overflow: hidden; margin: 0 0 20px; padding: 24px 26px;
+    border-radius: 26px; border: 1px solid rgba(255,255,255,.38);
+    background: linear-gradient(120deg, rgba(255,255,255,.24), rgba(255,255,255,.10));
+    box-shadow: 0 14px 38px rgba(8,50,34,.20), inset 0 1px rgba(255,255,255,.28);
+    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+}
+.ms-d-brief-head { display:flex; justify-content:space-between; align-items:flex-start; gap:18px; }
+.ms-d-brief-kicker { font-size:10px; font-weight:800; letter-spacing:.15em; color:#d9f8e7; }
+.ms-d-brief-head h2 { margin:7px 0 3px; color:#fff; font-size:clamp(23px,3vw,31px); font-weight:800; }
+.ms-d-brief-head p { margin:0; color:#eaf8ef; font-size:14px; }
+.ms-d-brief-icon { display:grid; place-items:center; width:44px; height:44px; border-radius:15px; color:#fff; font-size:25px; background:rgba(255,255,255,.18); border:1px solid rgba(255,255,255,.28); }
+.ms-d-brief-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:20px 0 14px; }
+.ms-d-brief-stats div { padding:13px 15px; border-radius:16px; background:rgba(255,255,255,.13); border:1px solid rgba(255,255,255,.18); }
+.ms-d-brief-stats strong { display:block; color:#fff; font-size:25px; font-weight:800; }
+.ms-d-brief-stats span { display:block; margin-top:2px; color:#eaf8ef; font-size:12px; }
+.ms-d-focus { padding:14px 16px; border-radius:17px; background:rgba(5,43,29,.22); border:1px solid rgba(255,255,255,.18); }
+.ms-d-focus > span { display:block; margin-bottom:7px; font-size:10px; font-weight:800; letter-spacing:.14em; color:#b9f4d2; }
+.ms-d-focus strong { display:block; color:#fff; font-size:16px; }
+.ms-d-focus span:not(:first-child) { display:block; margin-top:3px; color:#e2f5e9; font-size:12px; }
+.ms-d-brief-note { margin-top:11px; color:#d7eee0; font-size:10px; }
+.ms-d-metric-note { margin:-8px 2px 2px; color:#e2f5e9; font-size:10px; text-align:right; }
+.ms-d-stats { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.ms-d-stat strong { overflow-wrap:anywhere; font-size:clamp(23px,2.4vw,34px); }
+
 /* ---------- Tablet ---------- */
 @media (max-width: 1100px) {
     .ms-d-grid { grid-template-columns: 1fr; }
@@ -3599,7 +3712,10 @@ footer { display: none !important; }
     .ms-d-tools { width: 100%; }
     .ms-d-search { flex: 1; min-width: 0; }
     .ms-d-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .ms-d-stat strong { font-size: 28px; }
+    .ms-d-stat strong { font-size: 25px; }
+    .ms-d-brief { padding: 19px 17px; }
+    .ms-d-brief-stats { grid-template-columns: 1fr; }
+    .ms-d-metric-note { text-align: left; line-height: 1.5; }
     .ms-d-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ms-d-prio { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .ms-d-frow { grid-template-columns: 38px 1fr 56px 30px 10px; gap: 8px; }
