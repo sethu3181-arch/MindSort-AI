@@ -1521,7 +1521,7 @@ def helpdesk_daily_brief(request: gr.Request):
         scope = "is_deleted=FALSE" if _hd_is_approver(uid) else "is_deleted=FALSE AND user_id=%s"
         params = () if _hd_is_approver(uid) else (uid,)
         row = conn.execute(
-            f"SELECT COUNT(*) FILTER (WHERE status='Pending Approval'), COUNT(*) FILTER (WHERE status LIKE 'Approved%'), COUNT(*) FILTER (WHERE status='Resolved') FROM helpdesk_requests WHERE {scope}",
+            f"SELECT COUNT(*) FILTER (WHERE status='Pending Approval'), COUNT(*) FILTER (WHERE status LIKE 'Approved%%'), COUNT(*) FILTER (WHERE status='Resolved') FROM helpdesk_requests WHERE {scope}",
             params,
         ).fetchone()
     finally:
