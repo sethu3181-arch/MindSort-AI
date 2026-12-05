@@ -12,3 +12,4 @@ anthropic
 groq
 gunicorn
 reportlab
+cryptography
