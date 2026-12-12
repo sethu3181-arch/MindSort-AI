@@ -3862,24 +3862,27 @@ footer { display: none !important; }
 
 CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE) + r"""
 /* Wide Gmail-style search inputs and clear result feedback. */
-.gradio-container .ms-gmail-search,
-.gradio-container .ms-gmail-search > div,
-.gradio-container .ms-gmail-search input { width:100% !important; min-width:0 !important; }
-.gradio-container .ms-gmail-search input { min-height:58px !important; box-sizing:border-box !important; border-radius:24px !important; padding:16px 22px 16px 54px !important; font-size:17px !important; line-height:1.4 !important; background-color:#fff !important; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%235e7774' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-4-4'/%3E%3C/svg%3E") !important; background-repeat:no-repeat !important; background-position:19px center !important; background-size:22px 22px !important; border:1px solid #cbddea !important; box-shadow:0 3px 12px rgba(47,105,145,.09) !important; text-transform:none !important; }
-.gradio-container .ms-gmail-search input::placeholder { text-transform:none !important; opacity:.72 !important; }
-/* Keep the native dropdown chevron visible and clickable across themes. */
-.gradio-container [data-testid="dropdown"] button,
-.gradio-container [data-testid="dropdown"] [role="combobox"] { position:relative !important; }
-.gradio-container [data-testid="dropdown"] svg,
-.gradio-container [data-testid="dropdown"] button svg,
-.gradio-container [role="combobox"] svg {
+.gradio-container .ms-gmail-search-wide,
+.gradio-container .ms-gmail-search-wide > div,
+.gradio-container .ms-gmail-search-wide input { width:100% !important; min-width:0 !important; }
+.gradio-container .ms-gmail-search-wide input { min-height:58px !important; box-sizing:border-box !important; border-radius:24px !important; padding:16px 22px 16px 54px !important; font-size:17px !important; line-height:1.4 !important; background-color:#fff !important; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%235e7774' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-4-4'/%3E%3C/svg%3E") !important; background-repeat:no-repeat !important; background-position:19px center !important; background-size:22px 22px !important; border:1px solid #cbddea !important; box-shadow:0 3px 12px rgba(47,105,145,.09) !important; text-transform:none !important; }
+.gradio-container .ms-gmail-search-wide input::placeholder { text-transform:none !important; opacity:.72 !important; }
+/* Dropdown arrows are intentionally scoped to non-Mail controls. */
+.gradio-container .ms-arrow-dropdown [data-testid="dropdown"],
+.gradio-container .ms-arrow-dropdown[data-testid="dropdown"] { position:relative !important; width:100% !important; }
+.gradio-container .ms-arrow-dropdown [data-testid="dropdown"] button,
+.gradio-container .ms-arrow-dropdown [data-testid="dropdown"] [role="combobox"],
+.gradio-container .ms-arrow-dropdown [role="combobox"] { position:relative !important; cursor:pointer !important; }
+.gradio-container .ms-arrow-dropdown [data-testid="dropdown"] svg,
+.gradio-container .ms-arrow-dropdown [data-testid="dropdown"] button svg,
+.gradio-container .ms-arrow-dropdown [role="combobox"] svg {
     display:inline-block !important; visibility:visible !important; opacity:1 !important;
     width:18px !important; height:18px !important; min-width:18px !important;
     color:#315e57 !important; stroke:#315e57 !important; fill:none !important;
 }
-.gradio-container [data-testid="dropdown"] button { cursor:pointer !important; }
-.gradio-container .ms-gmail-search { width:100% !important; min-width:100% !important; display:block !important; }
-.gradio-container .ms-gmail-search > div { width:100% !important; }
+.gradio-container .ms-arrow-dropdown [data-testid="dropdown"] button { cursor:pointer !important; }
+.gradio-container .ms-gmail-search-wide { width:100% !important; min-width:100% !important; display:block !important; }
+.gradio-container .ms-gmail-search-wide > div { width:100% !important; }
 .gradio-container .ms-gmail-results { width:100% !important; padding:10px 12px !important; color:#526b7c !important; font-size:14px !important; background:rgba(235,246,255,.72) !important; border-radius:12px !important; }
 .gradio-container .ms-gmail-picker { width:100% !important; }
 .gradio-container .ms-gmail-picker [data-testid="dropdown"] { min-height:48px !important; }
@@ -3891,12 +3894,13 @@ CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE) + r"""
 /* Office-friendly refresh: soft sage, cool teal and warm paper surfaces. */
 :root { color-scheme: light !important; --ms-text:#203b3b; --ms-muted:#5e7774; --ms-glass:rgba(255,255,255,.88); --ms-glass-2:rgba(246,251,248,.94); --ms-border:rgba(79,130,119,.20); --ms-green:#168f83; --ms-deep:#edf5f1; }
 html, body { background:#eaf3ef !important; color:#203b3b !important; }
-/* Native Gradio dropdowns: keep a clear, consistent down-chevron visible. */
-.gradio-container [data-testid="dropdown"] { position:relative !important; width:100% !important; }
-.gradio-container [data-testid="dropdown"] [role="combobox"] { min-height:50px !important; padding-right:42px !important; cursor:pointer !important; }
-.gradio-container [data-testid="dropdown"] svg { display:block !important; visibility:visible !important; opacity:1 !important; width:19px !important; height:19px !important; stroke:#315e57 !important; color:#315e57 !important; }
-.gradio-container [data-testid="dropdown"] button { min-width:34px !important; min-height:38px !important; opacity:1 !important; visibility:visible !important; }
-.gradio-container [data-testid="dropdown"] button svg { display:block !important; }
+/* Native dropdown arrows for the selected non-Mail controls only. */
+.gradio-container .ms-arrow-dropdown [data-testid="dropdown"] [role="combobox"],
+.gradio-container .ms-arrow-dropdown [role="combobox"] { min-height:50px !important; padding-right:42px !important; cursor:pointer !important; }
+.gradio-container .ms-arrow-dropdown [data-testid="dropdown"] svg,
+.gradio-container .ms-arrow-dropdown [role="combobox"] svg { display:block !important; visibility:visible !important; opacity:1 !important; width:19px !important; height:19px !important; stroke:#315e57 !important; color:#315e57 !important; }
+.gradio-container .ms-arrow-dropdown [data-testid="dropdown"] button { min-width:34px !important; min-height:38px !important; opacity:1 !important; visibility:visible !important; }
+.gradio-container .ms-arrow-dropdown [data-testid="dropdown"] button svg { display:block !important; }
 .gradio-container .ms-gmail-suggestions [data-testid="dropdown"] { width:100% !important; min-height:54px !important; }
 .gradio-container .ms-gmail-suggestions [data-testid="dropdown"] [role="combobox"] { min-height:54px !important; font-size:16px !important; }
 .gradio-container .ms-gmail-results { margin:8px 0 10px !important; padding:12px 16px !important; line-height:1.5 !important; }
@@ -4082,6 +4086,7 @@ with gr.Blocks(
                         TASK_CATEGORIES,
                         value="Hackathon",
                         label="Category",
+                        elem_classes=["ms-arrow-dropdown"],
                     )
 
                 personal_description = gr.Textbox(
@@ -4095,6 +4100,7 @@ with gr.Blocks(
                         TASK_PRIORITIES,
                         value="Medium",
                         label="Priority",
+                        elem_classes=["ms-arrow-dropdown"],
                     )
                     personal_due = gr.DateTime(
                         include_time=False,
@@ -4131,6 +4137,7 @@ with gr.Blocks(
                         TASK_STATUSES,
                         value="Completed",
                         label="New status",
+                        elem_classes=["ms-arrow-dropdown"],
                     )
                     update_status_button = gr.Button("Update Status")
                 update_status_output = gr.Markdown()
@@ -4214,12 +4221,14 @@ with gr.Blocks(
                     ],
                     value="All",
                     label="Category",
+                    elem_classes=["ms-arrow-dropdown"],
                 )
 
                 priority = gr.Dropdown(
                     ["All", "High", "Medium", "Low", "Normal"],
                     value="All",
                     label="Priority",
+                    elem_classes=["ms-arrow-dropdown"],
                 )
 
                 search_button = gr.Button("Search")
@@ -4290,6 +4299,7 @@ or modify your Gmail messages. Importing does not run summarization.
                     interactive=True,
                     filterable=False,
                     allow_custom_value=False,
+                    elem_classes=["ms-arrow-dropdown"],
                 )
                 connect_gmail_button = gr.Button(
                     "Connect selected Gmail account",
@@ -4325,6 +4335,7 @@ or modify your Gmail messages. Importing does not run summarization.
                     interactive=True,
                     filterable=False,
                     allow_custom_value=False,
+                    elem_classes=["ms-arrow-dropdown"],
                 )
                 app.load(
                     gmail_fetch_account_choices,
@@ -4469,7 +4480,7 @@ Your training examples are private to your account.
                 gr.Markdown("---\n## Manage Your Folders\nCreate a category with a short description of the emails it should contain. Built-in folders remain until you delete them. Deleting a folder keeps its emails and moves them to Uncategorized.")
                 with gr.Row():
                     folder_manage_name = gr.Textbox(label="Folder name", placeholder="Example: Scholarships")
-                    folder_manage_existing = gr.Dropdown(choices=[], label="Select a folder to edit or delete")
+                    folder_manage_existing = gr.Dropdown(choices=[], label="Select a folder to edit or delete", elem_classes=["ms-arrow-dropdown"])
                 folder_manage_description = gr.Textbox(label="Train Groq: what emails belong here?", placeholder="Scholarship announcements, eligibility, grants, funding deadlines...", lines=3, max_lines=5)
                 folder_manage_delete_confirm = gr.Checkbox(label="I confirm deleting the selected folder (emails will be kept in Uncategorized)")
                 with gr.Row():
@@ -4491,7 +4502,7 @@ Your training examples are private to your account.
                     label="Search your emails",
                     placeholder="⌕  Search mail — sender, subject, or any words in the email...",
                     info="Case-insensitive search: HOD, hod and Hod return the same matches.",
-                    elem_classes=["ms-gmail-search"],
+                    elem_classes=["ms-gmail-search", "ms-gmail-search-wide"],
                 )
                 training_email_search_status = gr.Markdown("Start typing to search your imported emails.", elem_classes=["ms-gmail-results"])
                 training_email = gr.Dropdown(
@@ -4500,7 +4511,7 @@ Your training examples are private to your account.
                     interactive=True,
                     filterable=True,
                     allow_custom_value=False,
-                    elem_classes=["ms-gmail-suggestions"],
+                    elem_classes=["ms-gmail-suggestions", "ms-arrow-dropdown"],
                 )
                 training_email_search.input(
                     training_search_emails,
@@ -4521,6 +4532,7 @@ Your training examples are private to your account.
                     info="Choose the correct priority for this email.",
                     filterable=False,
                     allow_custom_value=False,
+                    elem_classes=["ms-arrow-dropdown"],
                 )
 
                 training_email.change(
@@ -4533,7 +4545,7 @@ Your training examples are private to your account.
                     label="Search folders",
                     placeholder="⌕  Search folders...",
                     info="Folder search is not case-sensitive.",
-                    elem_classes=["ms-gmail-search"],
+                    elem_classes=["ms-gmail-search", "ms-gmail-search-wide"],
                 )
                 training_folder_search_status = gr.Markdown("Start typing to find a folder.", elem_classes=["ms-gmail-results"])
                 training_folder = gr.Dropdown(
@@ -4543,7 +4555,7 @@ Your training examples are private to your account.
                     interactive=True,
                     filterable=True,
                     allow_custom_value=False,
-                    elem_classes=["ms-gmail-suggestions"],
+                    elem_classes=["ms-gmail-suggestions", "ms-arrow-dropdown"],
                 )
                 training_folder_search.input(
                     training_search_folders,
@@ -4696,8 +4708,8 @@ A calm, guided support desk for everyday office issues. Describe the problem onc
                 hd_title=gr.Textbox(label="Request title",placeholder="Example: Unable to connect to company VPN")
                 hd_description=gr.Textbox(label="Describe the issue (never include passwords or OTPs)",lines=5)
                 with gr.Row():
-                    hd_department=gr.Dropdown(["General","Engineering","Human Resources","Finance","Sales","Operations","Marketing","Other"],value="General",label="Department")
-                    hd_urgency=gr.Dropdown(["Low","Normal","High","Critical"],value="Normal",label="Reported urgency")
+                    hd_department=gr.Dropdown(["General","Engineering","Human Resources","Finance","Sales","Operations","Marketing","Other"],value="General",label="Department",elem_classes=["ms-arrow-dropdown"])
+                    hd_urgency=gr.Dropdown(["Low","Normal","High","Critical"],value="Normal",label="Reported urgency",elem_classes=["ms-arrow-dropdown"])
                 hd_submit=gr.Button("Analyse with Helpdesk AI Agents",variant="primary")
                 hd_result=gr.Markdown()
                 hd_submit.click(submit_helpdesk_request,inputs=[hd_title,hd_description,hd_department,hd_urgency],outputs=hd_result)
@@ -4707,7 +4719,7 @@ A calm, guided support desk for everyday office issues. Describe the problem onc
                     label="Search helpdesk requests",
                     placeholder="⌕  Search by request ID, title, category, team, priority, or status...",
                     info="Case-insensitive search: HOD, hod and Hod return the same matches.",
-                    elem_classes=["ms-gmail-search"],
+                    elem_classes=["ms-gmail-search", "ms-gmail-search-wide"],
                 )
                 hd_search_status=gr.Markdown("Search your requests by keyword or request ID.", elem_classes=["ms-gmail-results"])
                 hd_requests=gr.HTML()
