@@ -658,14 +658,25 @@ def save_folder_card(
     subject,
     sender,
     body,
-    received
+    received,
+    folder_override=None,
 ):
-    """Save a Gmail email without duplicating an existing card."""
+    """Save a Gmail email without duplicating an existing card.
+
+    When the import pipeline has already completed semantic AI classification,
+    use that exact folder decision instead of running the older local keyword
+    classifier a second time.
+    """
 
     body = body or ""
     full_text = f"{subject}\n{body}"
 
     open_iso, close_iso = detect_open_close(full_text, received.date())
+    selected_folder = (folder_override or "").strip()
+    if not selected_folder:
+        selected_folder = classify_folder(subject, body, user_id, sender=sender)
+    if not selected_folder:
+        selected_folder = "Uncategorized"
 
     link = (
         f"https://mail.google.com/mail/u/"
@@ -688,7 +699,7 @@ def save_folder_card(
         message_id,
         subject,
         sender,
-        classify_folder(subject, body, user_id, sender=sender),
+        selected_folder,
         "\n".join(extract_key_points(body)),
         open_iso,
         close_iso,
