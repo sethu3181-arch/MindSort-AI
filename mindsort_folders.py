@@ -906,11 +906,9 @@ def training_summary(user_id):
 # ------------------------------------------------------------
 
 SORT_OPTIONS = [
-    "Closing date (earliest first)",
-    "Closing date (latest first)",
-    "Opening date (earliest first)",
-    "Opening date (latest first)",
-    "Newest emails"
+    "Recent",
+    "New",
+    "Old",
 ]
 
 
@@ -936,20 +934,27 @@ def has_card(cursor, user_id, account, message_id):
 
 
 def list_accounts(user_id):
+    """List connected Gmail addresses plus any legacy imported accounts."""
     if not user_id:
         return []
 
-    return [
-        r["gmail_account"] for r in _rows(
-            """
-            SELECT DISTINCT gmail_account
+    rows = _rows(
+        """
+        SELECT DISTINCT account_name
+        FROM (
+            SELECT email AS account_name
+            FROM gmail_connections
+            WHERE user_id = %s AND COALESCE(email, '') <> ''
+            UNION
+            SELECT gmail_account AS account_name
             FROM folder_cards
-            WHERE user_id = %s
-            ORDER BY gmail_account
-            """,
-            (user_id,)
-        )
-    ]
+            WHERE user_id = %s AND COALESCE(gmail_account, '') <> ''
+        ) AS all_accounts
+        ORDER BY account_name
+        """,
+        (user_id, user_id),
+    )
+    return [r["account_name"] for r in rows]
 
 
 def folder_choices(user_id, account):
@@ -1110,21 +1115,20 @@ def render_folder(user_id, account, folder_label, keyword, sort_by):
             ]).lower()
         ]
 
-    col, rev = {
-        "Closing date (earliest first)": ("close_date", False),
-        "Closing date (latest first)": ("close_date", True),
-        "Opening date (earliest first)": ("open_date", False),
-        "Opening date (latest first)": ("open_date", True),
-        "Newest emails": ("received_at", True)
-    }.get(sort_by, ("close_date", False))
-
-    dated = sorted(
-        [r for r in rows if r[col]],
-        key=lambda r: r[col],
-        reverse=rev
-    )
-
-    rows = dated + [r for r in rows if not r[col]]
+    # Recent = latest received mail; New = latest imported card; Old = earliest
+    # imported card. Missing dates are kept at the bottom in all three modes.
+    if sort_by == "Old":
+        dated = sorted(rows, key=lambda r: (r.get("id") or 0))
+    elif sort_by == "New":
+        dated = sorted(rows, key=lambda r: (r.get("id") or 0), reverse=True)
+    else:
+        dated = sorted(
+            [r for r in rows if r.get("received_at")],
+            key=lambda r: r.get("received_at") or "",
+            reverse=True,
+        )
+        dated += [r for r in rows if not r.get("received_at")]
+    rows = dated
 
     if not rows:
         return STYLE + (
