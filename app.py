@@ -45,6 +45,7 @@ from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from cryptography.fernet import Fernet
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
@@ -197,6 +198,20 @@ def setup_database():
                 account_slot TEXT NOT NULL,
                 email TEXT NOT NULL DEFAULT '',
                 encrypted_credentials BYTEA NOT NULL,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, account_slot)
+            )
+        """)
+
+        # Per-account Gmail incremental-sync cursor. A historyId is safer than
+        # relying on a date or a fixed newest-message window.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS gmail_sync_state (
+                user_id BIGINT NOT NULL,
+                account_slot TEXT NOT NULL,
+                gmail_email TEXT NOT NULL DEFAULT '',
+                history_id TEXT NOT NULL DEFAULT '',
+                last_synced_at TIMESTAMP,
                 updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (user_id, account_slot)
             )
@@ -379,6 +394,40 @@ def load_gmail_connection(user_id, account_slot):
     except Exception as restore_error:
         print("GMAIL CREDENTIAL RESTORE ERROR:", repr(restore_error), flush=True)
         return None
+
+
+def load_gmail_sync_state(user_id, account_slot):
+    """Return the last successfully stored Gmail history cursor for this account."""
+    conn = connect_db()
+    try:
+        row = conn.execute(
+            "SELECT history_id, last_synced_at FROM gmail_sync_state "
+            "WHERE user_id=%s AND account_slot=%s",
+            (user_id, account_slot),
+        ).fetchone()
+        return row
+    finally:
+        conn.close()
+
+
+def save_gmail_sync_state(user_id, account_slot, email, history_id):
+    """Advance the sync cursor only after the corresponding import succeeds."""
+    if not history_id:
+        return
+    conn = connect_db()
+    try:
+        conn.execute(
+            "INSERT INTO gmail_sync_state "
+            "(user_id, account_slot, gmail_email, history_id, last_synced_at, updated_at) "
+            "VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
+            "ON CONFLICT (user_id, account_slot) DO UPDATE SET "
+            "gmail_email=EXCLUDED.gmail_email, history_id=EXCLUDED.history_id, "
+            "last_synced_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP",
+            (user_id, account_slot, email, str(history_id)),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 _name_cache = {}
@@ -2698,30 +2747,91 @@ def fetch_and_organize_gmail(
             cache_discovery=False,
         )
 
+        # Capture the mailbox history position before listing/downloading. Any
+        # email arriving after this point remains available to the next sync.
+        profile = service.users().getProfile(userId="me").execute()
+        starting_history_id = str(profile.get("historyId") or "")
+        sync_state = load_gmail_sync_state(user_id, account_slot)
+        saved_history_id = str(sync_state["history_id"] or "") if sync_state else ""
+        latest_history_id = starting_history_id
         message_refs = []
-        page_token = None
 
-        while len(message_refs) < max_emails:
-            response = service.users().messages().list(
-                userId="me",
-                labelIds=["INBOX"],
-                maxResults=min(
-                    100,
-                    max_emails - len(message_refs),
-                ),
-                pageToken=page_token,
-            ).execute()
-
-            message_refs.extend(response.get("messages", []))
-            page_token = response.get("nextPageToken")
-
-            if not page_token:
-                break
-
-        message_refs = message_refs[:max_emails]
+        if saved_history_id:
+            # Incremental sync: retrieve only messages added since the last
+            # successful import, across every history page.
+            page_token = None
+            seen_ids = set()
+            try:
+                while True:
+                    history_response = service.users().history().list(
+                        userId="me",
+                        startHistoryId=saved_history_id,
+                        historyTypes=["messageAdded"],
+                        maxResults=500,
+                        pageToken=page_token,
+                    ).execute()
+                    latest_history_id = str(history_response.get("historyId") or latest_history_id)
+                    for history_item in history_response.get("history", []):
+                        for added in history_item.get("messagesAdded", []):
+                            msg = added.get("message", {})
+                            msg_id = msg.get("id")
+                            if msg_id and msg_id not in seen_ids:
+                                seen_ids.add(msg_id)
+                                message_refs.append({"id": msg_id})
+                    page_token = history_response.get("nextPageToken")
+                    if not page_token:
+                        break
+            except HttpError as history_error:
+                # Gmail history IDs are retained for a limited period. If a
+                # user has been away too long, safely fall back to an inbox
+                # search after the last successful sync timestamp.
+                if getattr(getattr(history_error, "resp", None), "status", None) != 404:
+                    raise
+                print("GMAIL HISTORY EXPIRED; USING DATE FALLBACK:", repr(history_error), flush=True)
+                message_refs = []
+                last_synced = sync_state.get("last_synced_at") if sync_state else None
+                if last_synced:
+                    after_epoch = max(0, int(last_synced.timestamp()) - 1)
+                    query = f"after:{after_epoch}"
+                    page_token = None
+                    while True:
+                        response = service.users().messages().list(
+                            userId="me", labelIds=["INBOX"], q=query,
+                            maxResults=500, pageToken=page_token,
+                        ).execute()
+                        message_refs.extend(response.get("messages", []))
+                        page_token = response.get("nextPageToken")
+                        if not page_token:
+                            break
+                else:
+                    response = service.users().messages().list(
+                        userId="me", labelIds=["INBOX"], maxResults=max_emails,
+                    ).execute()
+                    message_refs.extend(response.get("messages", []))
+                # The starting profile historyId was captured before fallback
+                # retrieval, so messages arriving afterward are picked up next.
+        else:
+            # First connection/import: preserve the existing initial-import
+            # limit. Future runs use the saved history cursor, not this window.
+            page_token = None
+            while len(message_refs) < max_emails:
+                response = service.users().messages().list(
+                    userId="me",
+                    labelIds=["INBOX"],
+                    maxResults=min(100, max_emails - len(message_refs)),
+                    pageToken=page_token,
+                ).execute()
+                message_refs.extend(response.get("messages", []))
+                page_token = response.get("nextPageToken")
+                if not page_token:
+                    break
+            message_refs = message_refs[:max_emails]
 
         if not message_refs:
-            return f"No inbox messages found in {account_slot}."
+            # Even an empty sync advances the cursor so the same history window
+            # is not repeatedly queried on every login.
+            save_gmail_sync_state(user_id, account_slot, connection["email"], latest_history_id)
+            return f"No new inbox messages in {account_slot}. Your previous emails are unchanged."
 
         imported = 0
         skipped = 0
@@ -2798,7 +2908,7 @@ def fetch_and_organize_gmail(
                 item = future.result()
                 if mid in has_card_ids:
                     skipped += 1
-                elif item:
+                elif item and "INBOX" in (item.get("labelIds") or []):
                     downloaded.append(item)
         download_seconds = time.perf_counter() - download_started
 
@@ -2905,6 +3015,9 @@ def fetch_and_organize_gmail(
             _precomputed.map = None
 
         conn.commit()
+        # Only commit the Gmail cursor after all imported rows have committed.
+        # If this write fails, a later sync safely retries and deduplicates.
+        save_gmail_sync_state(user_id, account_slot, email, latest_history_id)
 
         summary = [
             f"## Gmail organization complete: {escape(account_slot)}",
@@ -3054,8 +3167,9 @@ def deployment_information():
 - Gmail uses official Google OAuth with read-only permission.
 - Gmail import categorizes messages. It does not summarize them.
 - Groq classifies email folders during organization; summaries are generated only when a user clicks Summarize.
-- Gmail connections are kept in server memory. Reconnect Gmail after a Render restart or redeploy.
-- Set `MINDSORT_SECRET_KEY` so login sessions survive restarts.
+- Gmail OAuth credentials are encrypted in PostgreSQL and restored after login/restarts.
+- Gmail sync history is saved separately for each connected account; later fetches import only newly added inbox messages.
+- Keep `MINDSORT_SECRET_KEY` unchanged so saved Gmail credentials remain decryptable and login sessions survive restarts.
 - Set `MINDSORT_INVITE_CODE` if you want to restrict account creation.
 - Set `GROQ_API_KEY` to enable semantic folder classification and optional summarization.
 - While Google's consent screen is in Testing mode, add each person's Gmail address as a test user in Google Cloud.
@@ -3725,6 +3839,17 @@ footer { display: none !important; }
 CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE) + r"""
 /* Wide Gmail-style search inputs and clear result feedback. */
 .gradio-container .ms-gmail-search input { min-height:54px !important; border-radius:18px !important; padding:14px 18px !important; font-size:16px !important; background:#fff !important; border:1px solid #cbddea !important; box-shadow:0 2px 8px rgba(47,105,145,.06) !important; }
+/* Keep the native dropdown chevron visible and clickable across themes. */
+.gradio-container [data-testid="dropdown"] button,
+.gradio-container [data-testid="dropdown"] [role="combobox"] { position:relative !important; }
+.gradio-container [data-testid="dropdown"] svg,
+.gradio-container [data-testid="dropdown"] button svg,
+.gradio-container [role="combobox"] svg {
+    display:inline-block !important; visibility:visible !important; opacity:1 !important;
+    width:18px !important; height:18px !important; min-width:18px !important;
+    color:#315e57 !important; stroke:#315e57 !important; fill:none !important;
+}
+.gradio-container [data-testid="dropdown"] button { cursor:pointer !important; }
 .gradio-container .ms-gmail-search { width:100% !important; min-width:100% !important; display:block !important; }
 .gradio-container .ms-gmail-search > div { width:100% !important; }
 .gradio-container .ms-gmail-results { width:100% !important; padding:10px 12px !important; color:#526b7c !important; font-size:14px !important; background:rgba(235,246,255,.72) !important; border-radius:12px !important; }
@@ -4162,6 +4287,11 @@ or modify your Gmail messages. Importing does not run summarization.
                     gmail_connection_status,
                     outputs=gmail_status_output,
                 )
+                app.load(
+                    gmail_connection_status,
+                    inputs=None,
+                    outputs=gmail_status_output,
+                )
 
                 gr.Markdown("---\n## Organize inbox messages")
 
@@ -4176,7 +4306,8 @@ or modify your Gmail messages. Importing does not run summarization.
                     maximum=100,
                     value=25,
                     step=1,
-                    label="Number of recent inbox messages to process",
+                    label="Initial import limit (later fetches get new messages)",
+                    info="This limit applies only to the first import. Later fetches use Gmail sync history to retrieve new inbox messages since the previous successful fetch.",
                 )
 
                 fetch_button = gr.Button(
@@ -4326,6 +4457,8 @@ Your training examples are private to your account.
                     training_search_emails,
                     inputs=training_email_search,
                     outputs=[training_email, training_email_search_status],
+                    trigger_mode="always_last",
+                    show_progress="hidden",
                 )
 
                 training_details = gr.Markdown(
@@ -4365,6 +4498,8 @@ Your training examples are private to your account.
                     training_search_folders,
                     inputs=training_folder_search,
                     outputs=[training_folder, training_folder_search_status],
+                    trigger_mode="always_last",
+                    show_progress="hidden",
                 )
                 training_folder_refresh_button.click(refresh_custom_folder_dropdown, outputs=training_folder)
 
