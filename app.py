@@ -2575,6 +2575,19 @@ def gmail_connection_status(request: gr.Request):
     return "\n".join(lines)
 
 
+
+def gmail_fetch_account_choices(request: gr.Request):
+    """Show connected Gmail addresses while keeping stable account-slot values."""
+    user_id = current_user_id(request)
+    choices = []
+    for slot in GMAIL_SLOTS:
+        connection = load_gmail_connection(user_id, slot) if user_id else None
+        label = f"{slot} — {connection['email']}" if connection else f"{slot} — Not connected"
+        choices.append((label, slot))
+    selected = next((slot for slot in GMAIL_SLOTS if load_gmail_connection(user_id, slot)), GMAIL_SLOTS[0]) if user_id else GMAIL_SLOTS[0]
+    update = gr.update(choices=choices, value=selected)
+    return update, update
+
 def decode_gmail_body(payload):
     """Extract plain-text email content. Attachments are not downloaded."""
     chunks = []
@@ -2712,6 +2725,7 @@ def fetch_and_organize_gmail(
     account_slot,
     max_emails,
     request: gr.Request,
+    progress=gr.Progress(track_tqdm=False),
 ):
     """
     Import and categorize recent inbox emails.
@@ -2737,6 +2751,7 @@ def fetch_and_organize_gmail(
     fetch_started = time.perf_counter()  # was undefined before: crashed every fetch at the end
 
     try:
+        progress(0.03, desc="Restoring Gmail connection…")
         max_emails = int(max_emails or 10)
         max_emails = max(1, min(max_emails, 100))
 
@@ -2827,6 +2842,8 @@ def fetch_and_organize_gmail(
                     break
             message_refs = message_refs[:max_emails]
 
+        progress(0.18, desc=f"Found {len(message_refs)} new or changed inbox messages")
+
         if not message_refs:
             # Even an empty sync advances the cursor so the same history window
             # is not repeatedly queried on every login.
@@ -2911,6 +2928,7 @@ def fetch_and_organize_gmail(
                 elif item and "INBOX" in (item.get("labelIds") or []):
                     downloaded.append(item)
         download_seconds = time.perf_counter() - download_started
+        progress(0.52, desc=f"Downloaded {len(downloaded)} messages; preparing classification…")
 
         entries = []
         for item in downloaded:
@@ -2949,6 +2967,7 @@ def fetch_and_organize_gmail(
         classify_started = time.perf_counter()
         batch_folders = classify_email_batch_with_groq(entries, user_id)
         classify_seconds = time.perf_counter() - classify_started
+        progress(0.78, desc="AI folder classification complete; saving folders and messages…")
         _precomputed.map = {
             _folder_cache_key(entry["subject"], entry["text"]):
                 batch_folders.get(entry["id"], "Uncategorized")
@@ -2962,6 +2981,7 @@ def fetch_and_organize_gmail(
                 _probs = model.predict_proba([e["content"] for e in entries])
                 _classes = list(model.classes_)
             for idx, entry in enumerate(entries):
+                folder_name = batch_folders.get(entry["id"], "Uncategorized")
                 folders.save_folder_card(
                     cursor,
                     user_id,
@@ -2971,6 +2991,7 @@ def fetch_and_organize_gmail(
                     entry["sender"],
                     entry["text"],
                     entry["received"],
+                    folder_override=folder_name,
                 )
 
                 _best = int(_probs[idx].argmax())
@@ -3005,6 +3026,7 @@ def fetch_and_organize_gmail(
                     imported += 1
                     results.append(
                         f"- **{escape(entry['subject'][:100])}** — "
+                        f"Folder: **{escape(folder_name)}** · "
                         f"{category_name}, {priority} priority, "
                         f"Task: {task} "
                         f"(AI confidence {confidence}%)"
@@ -3015,9 +3037,11 @@ def fetch_and_organize_gmail(
             _precomputed.map = None
 
         conn.commit()
+        progress(0.95, desc="Saved categorized emails; updating sync position…")
         # Only commit the Gmail cursor after all imported rows have committed.
         # If this write fails, a later sync safely retries and deduplicates.
         save_gmail_sync_state(user_id, account_slot, email, latest_history_id)
+        progress(1.0, desc="Gmail sync complete")
 
         summary = [
             f"## Gmail organization complete: {escape(account_slot)}",
@@ -3838,7 +3862,11 @@ footer { display: none !important; }
 
 CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE) + r"""
 /* Wide Gmail-style search inputs and clear result feedback. */
-.gradio-container .ms-gmail-search input { min-height:54px !important; border-radius:18px !important; padding:14px 18px !important; font-size:16px !important; background:#fff !important; border:1px solid #cbddea !important; box-shadow:0 2px 8px rgba(47,105,145,.06) !important; }
+.gradio-container .ms-gmail-search,
+.gradio-container .ms-gmail-search > div,
+.gradio-container .ms-gmail-search input { width:100% !important; min-width:0 !important; }
+.gradio-container .ms-gmail-search input { min-height:58px !important; box-sizing:border-box !important; border-radius:24px !important; padding:16px 22px 16px 54px !important; font-size:17px !important; line-height:1.4 !important; background-color:#fff !important; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%235e7774' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-4-4'/%3E%3C/svg%3E") !important; background-repeat:no-repeat !important; background-position:19px center !important; background-size:22px 22px !important; border:1px solid #cbddea !important; box-shadow:0 3px 12px rgba(47,105,145,.09) !important; text-transform:none !important; }
+.gradio-container .ms-gmail-search input::placeholder { text-transform:none !important; opacity:.72 !important; }
 /* Keep the native dropdown chevron visible and clickable across themes. */
 .gradio-container [data-testid="dropdown"] button,
 .gradio-container [data-testid="dropdown"] [role="combobox"] { position:relative !important; }
@@ -3855,30 +3883,23 @@ CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE) + r"""
 .gradio-container .ms-gmail-results { width:100% !important; padding:10px 12px !important; color:#526b7c !important; font-size:14px !important; background:rgba(235,246,255,.72) !important; border-radius:12px !important; }
 .gradio-container .ms-gmail-picker { width:100% !important; }
 .gradio-container .ms-gmail-picker [data-testid="dropdown"] { min-height:48px !important; }
-/* Search suggestions are displayed as visible selectable rows, not a collapsed dropdown. */
-.gradio-container .ms-gmail-suggestions { width:100% !important; background:#fff !important; border:1px solid #d8e6ef !important; border-radius:16px !important; padding:12px 16px !important; }
-.gradio-container .ms-gmail-suggestions label { display:flex !important; align-items:flex-start !important; width:100% !important; padding:10px 12px !important; margin:4px 0 !important; border:1px solid #e5edf3 !important; border-radius:10px !important; background:#f8fbfd !important; }
-.gradio-container .ms-gmail-suggestions label:hover { background:#edf7fc !important; }
-.gradio-container .ms-gmail-suggestions input { margin-top:4px !important; }
-/* Gradio Radio choices must remain expanded as a Gmail-like suggestion list. */
-.gradio-container .ms-gmail-suggestions,
-.gradio-container .ms-gmail-suggestions > div,
-.gradio-container .ms-gmail-suggestions fieldset,
-.gradio-container .ms-gmail-suggestions .wrap,
-.gradio-container .ms-gmail-suggestions [role="radiogroup"] {
-    width:100% !important; max-height:none !important; height:auto !important;
-    min-height:0 !important; overflow:visible !important; display:flex !important;
-    flex-direction:column !important; gap:6px !important;
-}
-.gradio-container .ms-gmail-suggestions label {
-    min-height:42px !important; flex:0 0 auto !important; white-space:normal !important;
-    overflow:visible !important; line-height:1.35 !important; cursor:pointer !important;
-}
-.gradio-container .ms-gmail-suggestions label span { white-space:normal !important; overflow-wrap:anywhere !important; }
-
+/* Search result selectors use a spacious, full-width dropdown menu. */
+.gradio-container .ms-gmail-suggestions { width:100% !important; min-width:0 !important; }
+.gradio-container .ms-gmail-suggestions [data-testid="dropdown"] { width:100% !important; min-height:54px !important; background:#fff !important; border:1px solid #d8e6ef !important; border-radius:16px !important; }
+.gradio-container .ms-gmail-suggestions [role="combobox"] { min-height:54px !important; font-size:16px !important; text-transform:none !important; }
+.gradio-container .ms-gmail-suggestions [role="listbox"] { z-index:1000 !important; max-height:360px !important; overflow-y:auto !important; }
 /* Office-friendly refresh: soft sage, cool teal and warm paper surfaces. */
 :root { color-scheme: light !important; --ms-text:#203b3b; --ms-muted:#5e7774; --ms-glass:rgba(255,255,255,.88); --ms-glass-2:rgba(246,251,248,.94); --ms-border:rgba(79,130,119,.20); --ms-green:#168f83; --ms-deep:#edf5f1; }
 html, body { background:#eaf3ef !important; color:#203b3b !important; }
+/* Native Gradio dropdowns: keep a clear, consistent down-chevron visible. */
+.gradio-container [data-testid="dropdown"] { position:relative !important; width:100% !important; }
+.gradio-container [data-testid="dropdown"] [role="combobox"] { min-height:50px !important; padding-right:42px !important; cursor:pointer !important; }
+.gradio-container [data-testid="dropdown"] svg { display:block !important; visibility:visible !important; opacity:1 !important; width:19px !important; height:19px !important; stroke:#315e57 !important; color:#315e57 !important; }
+.gradio-container [data-testid="dropdown"] button { min-width:34px !important; min-height:38px !important; opacity:1 !important; visibility:visible !important; }
+.gradio-container [data-testid="dropdown"] button svg { display:block !important; }
+.gradio-container .ms-gmail-suggestions [data-testid="dropdown"] { width:100% !important; min-height:54px !important; }
+.gradio-container .ms-gmail-suggestions [data-testid="dropdown"] [role="combobox"] { min-height:54px !important; font-size:16px !important; }
+.gradio-container .ms-gmail-results { margin:8px 0 10px !important; padding:12px 16px !important; line-height:1.5 !important; }
 body::before { background:radial-gradient(circle at 12% 8%,rgba(190,225,211,.62),transparent 34%),radial-gradient(circle at 90% 18%,rgba(198,224,232,.55),transparent 30%),linear-gradient(145deg,#edf5f1,#f4f7f5 55%,#e8f1ee) !important; }
 .gradio-container .block,.gradio-container .form,.gradio-container .panel { background:rgba(255,255,255,.88) !important; border:1px solid rgba(73,126,115,.18) !important; box-shadow:0 8px 28px rgba(44,83,75,.07) !important; color:#203b3b !important; backdrop-filter:blur(12px); }
 .gradio-container .prose,.gradio-container .prose *,.gradio-container label,.gradio-container label span,.gradio-container .md,.gradio-container .md *,.gradio-container .markdown,.gradio-container .wrap,.gradio-container .container { color:#294746 !important; }
@@ -4262,12 +4283,14 @@ categorizes them, and detects tasks, priority and deadlines.
 or modify your Gmail messages. Importing does not run summarization.
 """)
 
-                gmail_account = gr.Radio(
-                    list(GMAIL_SLOTS),
+                gmail_account = gr.Dropdown(
+                    choices=[(slot + " — Not connected", slot) for slot in GMAIL_SLOTS],
                     value="Gmail account 1",
-                    label="Choose which account to connect",
+                    label="Choose which Gmail account to connect",
+                    interactive=True,
+                    filterable=False,
+                    allow_custom_value=False,
                 )
-
                 connect_gmail_button = gr.Button(
                     "Connect selected Gmail account",
                     variant="primary",
@@ -4296,9 +4319,22 @@ or modify your Gmail messages. Importing does not run summarization.
                 gr.Markdown("---\n## Organize inbox messages")
 
                 fetch_account = gr.Dropdown(
-                    list(GMAIL_SLOTS),
+                    choices=[(slot + " — Not connected", slot) for slot in GMAIL_SLOTS],
                     value="Gmail account 1",
-                    label="Select connected inbox",
+                    label="Select Gmail account",
+                    interactive=True,
+                    filterable=False,
+                    allow_custom_value=False,
+                )
+                app.load(
+                    gmail_fetch_account_choices,
+                    inputs=None,
+                    outputs=[fetch_account, gmail_account],
+                )
+                status_button.click(
+                    gmail_fetch_account_choices,
+                    inputs=None,
+                    outputs=[fetch_account, gmail_account],
                 )
 
                 email_count = gr.Slider(
@@ -4337,6 +4373,10 @@ or modify your Gmail messages. Importing does not run summarization.
                 ).then(
                     lambda: "✓ Fetch finished. See the import summary below.",
                     outputs=fetch_status,
+                ).then(
+                    gmail_fetch_account_choices,
+                    inputs=None,
+                    outputs=[fetch_account, gmail_account],
                 )
 
             # ----------------------------------------------------
@@ -4355,13 +4395,20 @@ or modify your Gmail messages. Importing does not run summarization.
                     )
                     fc_refresh = gr.Button("Refresh folders")
 
-                fc_folders = gr.Radio(
+                fc_folders = gr.Dropdown(
                     choices=[],
-                    label="Folders",
+                    label="Select folder",
+                    interactive=True,
+                    filterable=True,
+                    allow_custom_value=False,
                 )
 
                 with gr.Row():
-                    fc_keyword = gr.Textbox(label="Search keyword")
+                    fc_keyword = gr.Textbox(
+                        label="Search mail",
+                        placeholder="Search mail — sender, subject, or keywords...",
+                        elem_classes=["ms-gmail-search"],
+                    )
                     fc_sort = gr.Dropdown(
                         folders.SORT_OPTIONS,
                         value=folders.SORT_OPTIONS[0],
@@ -4447,10 +4494,12 @@ Your training examples are private to your account.
                     elem_classes=["ms-gmail-search"],
                 )
                 training_email_search_status = gr.Markdown("Start typing to search your imported emails.", elem_classes=["ms-gmail-results"])
-                training_email = gr.Radio(
+                training_email = gr.Dropdown(
                     choices=[],
                     label="Choose an email from the matching results",
                     interactive=True,
+                    filterable=True,
+                    allow_custom_value=False,
                     elem_classes=["ms-gmail-suggestions"],
                 )
                 training_email_search.input(
@@ -4487,11 +4536,13 @@ Your training examples are private to your account.
                     elem_classes=["ms-gmail-search"],
                 )
                 training_folder_search_status = gr.Markdown("Start typing to find a folder.", elem_classes=["ms-gmail-results"])
-                training_folder = gr.Radio(
+                training_folder = gr.Dropdown(
                     choices=list(folders.FOLDER_RULES.keys()) + ["Uncategorized"],
                     value=None,
                     label="Choose the correct folder",
                     interactive=True,
+                    filterable=True,
+                    allow_custom_value=False,
                     elem_classes=["ms-gmail-suggestions"],
                 )
                 training_folder_search.input(
