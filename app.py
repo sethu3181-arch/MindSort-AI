@@ -3648,9 +3648,9 @@ footer { display: none !important; }
 }
 /* ===== Gmail-style arrow menu (matches the reference screenshot exactly) ===== */
 .gradio-container ul.options, .gradio-container .options, .gradio-container [role="listbox"] {
-    background: #ffffff !important;
-    border: 0 !important;
-    border-radius: 4px !important;
+    background: rgba(20, 17, 50, 0.98) !important;
+    border: 1px solid rgba(167, 139, 250, 0.38) !important;
+    border-radius: 12px !important;
     padding: 8px 0 !important;
     margin-top: 4px !important;
     min-width: 200px !important;
@@ -3659,7 +3659,7 @@ footer { display: none !important; }
     z-index: 1000 !important;
     max-height: 340px !important;
     overflow-y: auto !important;
-    box-shadow: 0 1px 2px rgba(60,64,67,.30), 0 2px 6px 2px rgba(60,64,67,.15) !important;
+    box-shadow: 0 12px 32px rgba(0,0,0,.42), 0 0 18px rgba(124,58,237,.16) !important;
     font-family: Roboto, "Google Sans", Arial, sans-serif !important;
 }
 .gradio-container ul.options li, .gradio-container [role="option"] {
@@ -3668,24 +3668,24 @@ footer { display: none !important; }
     height: 40px !important;
     padding: 0 24px 0 40px !important;
     background: transparent !important;
-    color: #202124 !important;
+    color: #f5f3ff !important;
     font-size: 14px !important;
     font-weight: 400 !important;
     line-height: 40px !important;
     cursor: pointer !important;
 }
 .gradio-container ul.options li *, .gradio-container [role="option"] *,
-.gradio-container ul.options li span { color: #202124 !important; background: transparent !important; }
+.gradio-container ul.options li span { color: #f5f3ff !important; background: transparent !important; }
 .gradio-container ul.options li:hover, .gradio-container ul.options li.active,
 .gradio-container [role="option"]:hover {
-    background: #f1f3f4 !important;
+    background: rgba(124, 58, 237, 0.24) !important;
 }
-/* selected item: same plain look as Gmail, only a small tick in the left gutter */
+/* selected item: purple highlight with a lavender check mark */
 .gradio-container ul.options li.selected, .gradio-container [role="option"][aria-selected="true"] {
-    background: transparent !important; position: relative;
+    background: rgba(124, 58, 237, 0.32) !important; position: relative;
 }
 .gradio-container ul.options li.selected::before, .gradio-container [role="option"][aria-selected="true"]::before {
-    content: "\2713"; position: absolute; left: 16px; color: #202124 !important; font-size: 14px;
+    content: "\2713"; position: absolute; left: 16px; color: #c4b5fd !important; font-size: 14px;
 }
 .gradio-container ul.options li .inner-item, .gradio-container ul.options li .selected-icon { display: none !important; }
 
@@ -3709,18 +3709,18 @@ footer { display: none !important; }
 }
 .gradio-container .block:has([role="combobox"]) { overflow: visible !important; }
 ul.option-list {
-    background: #ffffff !important; border: 0 !important; border-radius: 4px !important;
+    background: rgba(20, 17, 50, 0.98) !important; border: 1px solid rgba(167, 139, 250, 0.38) !important; border-radius: 12px !important;
     padding: 8px 0 !important; margin-top: 4px !important; max-height: 340px !important; overflow-y: auto !important;
     z-index: 3000 !important; font-family: Roboto, "Google Sans", Arial, sans-serif !important;
-    box-shadow: 0 1px 2px rgba(60,64,67,.30), 0 2px 6px 2px rgba(60,64,67,.15) !important;
+    box-shadow: 0 12px 32px rgba(0,0,0,.42), 0 0 18px rgba(124,58,237,.16) !important;
 }
 ul.option-list li.item {
     display: flex !important; align-items: center !important; height: 40px !important; padding: 0 24px 0 14px !important;
-    background: transparent !important; color: #202124 !important; font-size: 14px !important; cursor: pointer !important;
+    background: transparent !important; color: #f5f3ff !important; font-size: 14px !important; cursor: pointer !important;
 }
-ul.option-list li.item * { color: #202124 !important; }
-ul.option-list li.item .inner-item { width: 22px; display: inline-block; font-weight: 700; }
-ul.option-list li.item:hover, ul.option-list li.item.active { background: #f1f3f4 !important; }
+ul.option-list li.item * { color: #f5f3ff !important; }
+ul.option-list li.item .inner-item { width: 22px; display: inline-block; font-weight: 700; color: #c4b5fd !important; }
+ul.option-list li.item:hover, ul.option-list li.item.active { background: rgba(124, 58, 237, 0.24) !important; }
 /* Radio folder list (all folders visible at once) */
 .gradio-container .ms-folder-radio .wrap { display: flex; flex-wrap: wrap; gap: 8px; }
 .gradio-container .ms-folder-radio label {
