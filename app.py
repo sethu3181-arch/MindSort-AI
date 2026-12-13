@@ -643,7 +643,8 @@ def summarize_with_groq(message):
         )
 
     response = ai_service.chat_completion(
-        model=GROQ_MODEL,
+        timeout=12.0,
+        max_retries=0,
         messages=[
             {
                 "role": "system",
@@ -661,7 +662,7 @@ def summarize_with_groq(message):
                 "content": "Summarize this message:\n\n" + message,
             },
         ],
-        max_completion_tokens=800,
+        max_completion_tokens=300,
         reasoning_effort="low",
     )
 
@@ -817,7 +818,6 @@ Email body: {body[:2600]}
 
     try:
         response = ai_service.chat_completion(
-            model=GROQ_MODEL,
             messages=[
                 {
                     "role": "system",
@@ -870,7 +870,11 @@ def organize_message(message, request: gr.Request):
         )
 
     category_name, confidence = classify_message(message)
-    folder_name = folders.classify_folder("", message, user_id=user_id)
+    # Manual-message organization uses the local trained classifier for an instant folder suggestion.
+    # Gmail imports continue to use the Groq-powered folder classifier.
+    allowed_folders = _visible_folder_names(user_id)
+    local_folder = _original_folder_classifier("", message, user_id=user_id)
+    folder_name = _apply_domain_guardrails("", message, "", local_folder, allowed_folders)
     priority = detect_priority(message)
     task = detect_task(message)
     deadline = detect_deadline(message)
@@ -1395,7 +1399,6 @@ def _hd_llm(system_prompt, user_prompt, tokens=650):
     result = ai_service.chat_completion(
         timeout=20.0,
         max_retries=1,
-        model=GROQ_MODEL,
         messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
         max_completion_tokens=tokens,
         reasoning_effort="low",
@@ -2560,8 +2563,7 @@ def classify_email_batch_with_groq(entries, user_id):
             response = ai_service.chat_completion(
                 timeout=18.0,
                 max_retries=0,
-                model=GROQ_MODEL,
-                messages=[
+                        messages=[
                     {"role": "system", "content": "You are a fast, accurate email folder classifier. Never summarize. Return valid JSON only."},
                     {"role": "user", "content": prompt},
                 ],
@@ -3616,7 +3618,7 @@ footer { display: none !important; }
     height: 0;
     border-left: 6px solid transparent;
     border-right: 6px solid transparent;
-    border-top: 7px solid #e2e8f0;
+    border-top: 7px solid #a78bfa;
     pointer-events: none;
     z-index: 6;
 }
@@ -3626,8 +3628,8 @@ footer { display: none !important; }
     opacity: 0.95 !important;
     width: 18px !important;
     height: 18px !important;
-    color: #e2e8f0 !important;
-    stroke: #e2e8f0 !important;
+    color: #a78bfa !important;
+    stroke: #a78bfa !important;
 }
 /* ===== Gmail-style arrow menu (matches the reference screenshot exactly) ===== */
 .gradio-container ul.options, .gradio-container .options, .gradio-container [role="listbox"] {
