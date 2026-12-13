@@ -251,6 +251,20 @@ def setup_database():
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         )''')
         conn.execute("ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE")
+        for _stmt in (
+            "ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS source_memory_id BIGINT",
+            "ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS request_id BIGINT",
+            "ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS category TEXT",
+            "ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS issue_summary_public TEXT",
+            "ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS verified_resolution_public TEXT",
+            "ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS published_by BIGINT",
+            "ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS published_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+            "ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS unpublished_by BIGINT",
+            "ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS unpublished_at TIMESTAMP",
+            "ALTER TABLE helpdesk_shared_knowledge ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_helpdesk_shared_request ON helpdesk_shared_knowledge(request_id)",
+        ):
+            conn.execute(_stmt)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_helpdesk_shared_active_category ON helpdesk_shared_knowledge(is_active, category, published_at DESC)")
 
         conn.execute('''CREATE TABLE IF NOT EXISTS helpdesk_audit_log (
@@ -2442,6 +2456,9 @@ def gmail_connection_status(request: gr.Request):
     return "\n".join(lines)
 
 
+BOTH_ACCOUNTS = "__both__"
+
+
 def gmail_fetch_account_choices(request: gr.Request):
     user_id = current_user_id(request)
     choices = []
@@ -2453,8 +2470,12 @@ def gmail_fetch_account_choices(request: gr.Request):
         next((slot for slot in GMAIL_SLOTS if load_gmail_connection(user_id, slot)), GMAIL_SLOTS[0])
         if user_id else GMAIL_SLOTS[0]
     )
-    update = gr.update(choices=choices, value=selected)
-    return update, update
+    connected = [slot for slot in GMAIL_SLOTS if user_id and load_gmail_connection(user_id, slot)]
+    fetch_choices = list(choices)
+    if len(connected) > 1:
+        fetch_choices.insert(0, ("Both accounts (fetch together)", BOTH_ACCOUNTS))
+        selected = BOTH_ACCOUNTS
+    return gr.update(choices=fetch_choices, value=selected), gr.update(choices=choices, value=selected if selected in GMAIL_SLOTS else (connected[0] if connected else GMAIL_SLOTS[0]))
 
 
 def decode_gmail_body(payload):
@@ -2594,6 +2615,33 @@ def classify_email_batch_with_groq(entries, user_id):
             except Exception:
                 results[entry["id"]] = "Uncategorized"
     return results
+
+
+def fetch_selected_accounts(account_slot, max_emails, request: gr.Request, progress=gr.Progress(track_tqdm=False)):
+    '''Fetch one inbox, or both connected inboxes at the same time.'''
+    if account_slot != BOTH_ACCOUNTS:
+        return fetch_and_organize_gmail(account_slot, max_emails, request, progress)
+
+    user_id = current_user_id(request)
+    if not user_id:
+        return LOGIN_AGAIN
+    slots = [slot for slot in GMAIL_SLOTS if load_gmail_connection(user_id, slot)]
+    if not slots:
+        return "No Gmail account is connected yet. Use the Connect button first."
+
+    progress(0.05, desc=f"Fetching {len(slots)} inboxes in parallel…")
+    quiet = lambda *args, **kwargs: None  # progress bar is shared, so workers stay silent
+    with ThreadPoolExecutor(max_workers=len(slots)) as pool:
+        futures = {slot: pool.submit(fetch_and_organize_gmail, slot, max_emails, request, quiet) for slot in slots}
+        parts = []
+        for slot, future in futures.items():
+            try:
+                parts.append(f"### {slot}\n\n{future.result()}")
+            except Exception as error:
+                print("PARALLEL FETCH ERROR:", slot, repr(error), flush=True)
+                parts.append(f"### {slot}\n\nCould not fetch this inbox: {escape(str(error)[:300])}")
+    progress(1.0, desc="Done")
+    return "\n\n---\n\n".join(parts)
 
 
 def fetch_and_organize_gmail(
@@ -3002,6 +3050,55 @@ def deployment_information():
 # 14. FOLDERS TAB HANDLERS
 # ============================================================
 
+ALL_ACCOUNTS = "All accounts"
+
+
+def _folder_name(label):
+    """'Hackathon (12)' -> 'Hackathon'."""
+    return re.sub(r"\s*\(\d+\)\s*$", "", str(label or "")).strip()
+
+
+def _folder_count(label):
+    match = re.search(r"\((\d+)\)\s*$", str(label or ""))
+    return int(match.group(1)) if match else 0
+
+
+def _folder_choices_for(user_id, account):
+    """Folder labels for one account, or merged (summed) across all accounts."""
+    if account != ALL_ACCOUNTS:
+        return folders.folder_choices(user_id, account)
+    totals, order = {}, []
+    for acct in folders.list_accounts(user_id):
+        for label in folders.folder_choices(user_id, acct):
+            name = _folder_name(label)
+            if name not in totals:
+                totals[name] = 0
+                order.append(name)
+            totals[name] += _folder_count(label)
+    return [f"{name} ({totals[name]})" for name in order]
+
+
+def _render_folder_any(user_id, account, folder_label, keyword, sort_by):
+    if account != ALL_ACCOUNTS:
+        return folders.render_folder(user_id, account, folder_label, keyword, sort_by)
+    wanted = _folder_name(folder_label)
+    sections = []
+    for acct in folders.list_accounts(user_id):
+        label = next((c for c in folders.folder_choices(user_id, acct) if _folder_name(c) == wanted), None)
+        if label is None:
+            continue
+        sections.append(
+            f"<div class='ms-acct-head'>📬 {escape(str(acct))}</div>"
+            + folders.render_folder(user_id, acct, label, keyword, sort_by)
+        )
+    return "".join(sections) or folders.message_html("No emails in this folder yet.")
+
+
+def _account_choices(user_id):
+    accounts = folders.list_accounts(user_id)
+    return ([ALL_ACCOUNTS] + list(accounts)) if len(accounts) > 1 else list(accounts)
+
+
 def folders_refresh(account, request: gr.Request):
     user_id = current_user_id(request)
     if not user_id:
@@ -3011,15 +3108,15 @@ def folders_refresh(account, request: gr.Request):
             folders.message_html(LOGIN_AGAIN),
         )
 
-    accounts = folders.list_accounts(user_id)
+    accounts = _account_choices(user_id)
     if account not in accounts:
         account = accounts[0] if accounts else None
 
-    choices = folders.folder_choices(user_id, account)
+    choices = _folder_choices_for(user_id, account) if account else []
     default_folder = choices[0] if choices else None
 
     page = (
-        folders.render_folder(user_id, account, default_folder, "", folders.SORT_OPTIONS[0])
+        _render_folder_any(user_id, account, default_folder, "", folders.SORT_OPTIONS[0])
         if default_folder
         else folders.message_html(
             "No folders yet. Go to Connections, organize your inbox, then press Refresh folders."
@@ -3040,12 +3137,12 @@ def folders_change_account(account, request: gr.Request):
             gr.update(choices=[], value=None),
             folders.message_html(LOGIN_AGAIN),
         )
-    choices = folders.folder_choices(user_id, account)
+    choices = _folder_choices_for(user_id, account)
     default_folder = choices[0] if choices else None
     page = (
-        folders.render_folder(user_id, account, default_folder, "", folders.SORT_OPTIONS[0])
+        _render_folder_any(user_id, account, default_folder, "", folders.SORT_OPTIONS[0])
         if default_folder
-        else folders.message_html("Choose a folder from the arrow menu to see its emails.")
+        else folders.message_html("No folders for this account yet.")
     )
     return (
         gr.update(choices=choices, value=default_folder),
@@ -3054,7 +3151,7 @@ def folders_change_account(account, request: gr.Request):
 
 
 def folders_show(account, folder_label, keyword, sort_by, request: gr.Request):
-    return folders.render_folder(
+    return _render_folder_any(
         current_user_id(request),
         account,
         folder_label,
@@ -3440,7 +3537,7 @@ PREMIUM_DARK_CSS = r'''
     color-scheme: dark !important;
     --ms-text: #f8fafc;
     --ms-muted: #cbd5e1;
-    --ms-glass: rgba(19, 16, 44, 0.78);
+    --ms-glass: rgba(19, 16, 44, 0.90);
     --ms-glass-2: rgba(28, 23, 62, 0.86);
     --ms-border: rgba(167, 139, 250, 0.24);
     --ms-accent: #7c3aed;
@@ -3470,7 +3567,6 @@ footer { display: none !important; }
     background: var(--ms-glass) !important;
     border: 1px solid var(--ms-border) !important;
     border-radius: 22px !important;
-    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
     box-shadow: 0 12px 36px rgba(5, 4, 18, 0.45), inset 0 1px rgba(255,255,255,.10) !important;
     color: var(--ms-text) !important;
 }
@@ -3587,6 +3683,37 @@ footer { display: none !important; }
     border-left-width: 4px !important; border-right-width: 4px !important; border-top-width: 5px !important;
     right: 14px !important;
 }
+
+/* ===== Dropdown fix: blur on ancestors trapped & clipped the option list ===== */
+.gradio-container .block, .gradio-container .form, .gradio-container .panel,
+.gradio-container .row, .gradio-container .column, .gradio-container .ms-page, #ms-content, #ms-shell {
+    backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+.gradio-container .block:has([role="combobox"]) { overflow: visible !important; }
+ul.option-list {
+    background: #ffffff !important; border: 0 !important; border-radius: 4px !important;
+    padding: 8px 0 !important; margin-top: 4px !important; max-height: 340px !important; overflow-y: auto !important;
+    z-index: 3000 !important; font-family: Roboto, "Google Sans", Arial, sans-serif !important;
+    box-shadow: 0 1px 2px rgba(60,64,67,.30), 0 2px 6px 2px rgba(60,64,67,.15) !important;
+}
+ul.option-list li.item {
+    display: flex !important; align-items: center !important; height: 40px !important; padding: 0 24px 0 14px !important;
+    background: transparent !important; color: #202124 !important; font-size: 14px !important; cursor: pointer !important;
+}
+ul.option-list li.item * { color: #202124 !important; }
+ul.option-list li.item .inner-item { width: 22px; display: inline-block; font-weight: 700; }
+ul.option-list li.item:hover, ul.option-list li.item.active { background: #f1f3f4 !important; }
+/* Radio folder list (all folders visible at once) */
+.gradio-container .ms-folder-radio .wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+.gradio-container .ms-folder-radio label {
+    display: inline-flex; align-items: center; padding: 7px 14px !important; border-radius: 999px !important; cursor: pointer;
+    background: rgba(255,255,255,.07) !important; border: 1px solid rgba(167,139,250,.28) !important; font-size: 13.5px;
+}
+.gradio-container .ms-folder-radio label:hover { background: rgba(124,58,237,.28) !important; }
+.gradio-container .ms-folder-radio label.selected, .gradio-container .ms-folder-radio label:has(input:checked) {
+    background: linear-gradient(135deg, #7c3aed, #3b82f6) !important; border-color: transparent !important; color: #fff !important;
+}
+.gradio-container .ms-folder-radio input[type=radio] { display: none; }
 
 /* ---------- Buttons ---------- */
 .gradio-container button { border-radius: 14px !important; }
@@ -3726,6 +3853,7 @@ footer { display: none !important; }
 .ms-d-prow b { margin-left: auto; font-size: 14px; }
 .ms-d-dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; }
 .ms-d-dot.high { background: #f87171; } .ms-d-dot.medium { background: #fbbf24; } .ms-d-dot.low { background: #34d399; }
+.ms-acct-head { margin: 10px 0 6px; font-weight: 700; color: #c4b5fd; font-size: 13.5px; }
 .ms-d-foot, .ms-d-empty { text-align: center; font-size: 11.5px; color: #94a3b8; }
 @media (max-width: 900px) { .ms-d-grid { grid-template-columns: 1fr; } .ms-d-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ms-hero { background-position: 70% center; } }
 
@@ -4165,7 +4293,7 @@ categorizes them accurately, and detects tasks, priority and deadlines.
                     queue=False,
                 )
                 fetch_started_event.then(
-                    fetch_and_organize_gmail,
+                    fetch_selected_accounts,
                     inputs=[fetch_account, email_count],
                     outputs=fetch_output,
                     concurrency_limit=1,
@@ -4192,13 +4320,8 @@ categorizes them accurately, and detects tasks, priority and deadlines.
                         choices=[],
                         label="Gmail account",
                         interactive=True,
-                        filterable=False,
-                    )
-                    fc_folders = gr.Dropdown(
-                        choices=[],
-                        label="Select folder (all available folders)",
-                        interactive=True,
-                        filterable=False,
+                        filterable=True,
+                        scale=2,
                     )
                     fc_sort = gr.Dropdown(
                         choices=folders.SORT_OPTIONS,
@@ -4206,7 +4329,14 @@ categorizes them accurately, and detects tasks, priority and deadlines.
                         label="Sort by date",
                         interactive=True,
                         filterable=False,
+                        scale=1,
                     )
+                fc_folders = gr.Radio(
+                    choices=[],
+                    label="Folders",
+                    interactive=True,
+                    elem_classes=["ms-folder-radio"],
+                )
 
                 with gr.Row():
                     fc_keyword = gr.Textbox(
