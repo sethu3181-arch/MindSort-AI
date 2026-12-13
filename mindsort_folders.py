@@ -84,6 +84,9 @@ def init(connect_db):
             CREATE UNIQUE INDEX IF NOT EXISTS idx_folder_card_unique
             ON folder_cards(user_id, gmail_account, gmail_message_id)
         """)
+        # Gmail read / starred status (NULL = unknown, e.g. imported before this feature).
+        conn.execute("ALTER TABLE folder_cards ADD COLUMN IF NOT EXISTS is_read BOOLEAN")
+        conn.execute("ALTER TABLE folder_cards ADD COLUMN IF NOT EXISTS is_starred BOOLEAN")
         conn.commit()
     finally:
         conn.close()
@@ -660,12 +663,17 @@ def save_folder_card(
     body,
     received,
     folder_override=None,
+    is_read=None,
+    is_starred=None,
 ):
     """Save a Gmail email without duplicating an existing card.
 
     When the import pipeline has already completed semantic AI classification,
     use that exact folder decision instead of running the older local keyword
     classifier a second time.
+
+    is_read / is_starred come from Gmail's labels at import time
+    (None = unknown).
     """
 
     body = body or ""
@@ -689,9 +697,9 @@ def save_folder_card(
             user_id, gmail_account, gmail_message_id,
             subject, sender, folder, key_points,
             open_date, close_date, received_at,
-            link, search_text
+            link, search_text, is_read, is_starred
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT DO NOTHING
     """, (
         user_id,
@@ -705,7 +713,9 @@ def save_folder_card(
         close_iso,
         received.isoformat(),
         link,
-        body[:1500]
+        body[:1500],
+        is_read,
+        is_starred,
     ))
 
 
@@ -922,6 +932,9 @@ SORT_OPTIONS = [
     "Old",
 ]
 
+# Gmail-style status filter shown on the Mail page.
+STATUS_OPTIONS = ["All", "Read", "Unread", "Starred", "Unstarred"]
+
 
 def _rows(sql, params=()):
     conn = _connect()
@@ -1041,6 +1054,8 @@ STYLE = """<style>
     color:var(--body-text-color);
     text-decoration:none
 }
+.ms-title.ms-unread{font-weight:800}
+.ms-star{color:#e0a100;margin-right:4px}
 .ms-title:hover{text-decoration:underline}
 .ms-from{
     font-size:.82em;
@@ -1089,7 +1104,7 @@ def message_html(text):
     return STYLE + f'<div class="ms-empty">{html.escape(text)}</div>'
 
 
-def render_folder(user_id, account, folder_label, keyword, sort_by):
+def render_folder(user_id, account, folder_label, keyword, sort_by, status_filter="All"):
     if not user_id or not account or not folder_label:
         return STYLE + (
             '<div class="ms-empty">'
@@ -1126,6 +1141,17 @@ def render_folder(user_id, account, folder_label, keyword, sort_by):
             ]).lower()
         ]
 
+    # Gmail-style status filter. Emails imported before read/starred tracking
+    # existed have NULL flags: they show under "All" only.
+    if status_filter == "Read":
+        rows = [r for r in rows if r.get("is_read") is True]
+    elif status_filter == "Unread":
+        rows = [r for r in rows if r.get("is_read") is False]
+    elif status_filter == "Starred":
+        rows = [r for r in rows if r.get("is_starred") is True]
+    elif status_filter == "Unstarred":
+        rows = [r for r in rows if r.get("is_starred") is False]
+
     # Recent = latest received mail; New = latest imported card; Old = earliest
     # imported card. Missing dates are kept at the bottom in all three modes.
     if sort_by == "Old":
@@ -1158,15 +1184,17 @@ def render_folder(user_id, account, folder_label, keyword, sort_by):
         ) or "<li>No key points detected</li>"
 
         received = (r["received_at"] or "")[:10]
+        title_class = "ms-title ms-unread" if r.get("is_read") is False else "ms-title"
+        star = '<span class="ms-star" title="Starred">★</span>' if r.get("is_starred") is True else ""
 
         cards.append(f"""
 <div class="ms-card">
   <div class="ms-head">
-    <a class="ms-title"
+    <a class="{title_class}"
        href="{html.escape(r['link'] or '#')}"
        target="_blank"
        rel="noopener">
-       {html.escape(r['subject'] or '(No subject)')}
+       {star}{html.escape(r['subject'] or '(No subject)')}
     </a>
     {_badge(r['close_date'])}
   </div>
