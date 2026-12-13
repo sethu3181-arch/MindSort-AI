@@ -49,6 +49,7 @@ from sklearn.pipeline import Pipeline
 from starlette.middleware.sessions import SessionMiddleware
 
 from services.ai_services import GroqAIService
+from groq import Groq
 
 import mindsort_auth as auth
 import mindsort_folders as folders
@@ -642,9 +643,11 @@ def summarize_with_groq(message):
             "Groq API key is missing. Add GROQ_API_KEY in Render environment variables."
         )
 
-    response = ai_service.chat_completion(
-        timeout=12.0,
-        max_retries=0,
+    # Use the Groq SDK directly here. The shared GroqAIService wrapper currently
+    # passes `model` twice internally, which causes the duplicate-model TypeError.
+    client = Groq(api_key=api_key, timeout=12.0, max_retries=0)
+    response = client.chat.completions.create(
+        model=GROQ_MODEL,
         messages=[
             {
                 "role": "system",
@@ -2777,22 +2780,38 @@ def fetch_and_organize_gmail(
         thread_data = threading.local()
 
         def _download(message_id):
-            try:
-                svc = getattr(thread_data, "service", None)
-                if svc is None:
-                    svc = build("gmail", "v1", credentials=credentials, cache_discovery=False)
-                    thread_data.service = svc
-                return svc.users().messages().get(
-                    userId="me", id=message_id, format="full",
-                ).execute()
-            except Exception as dl_error:
-                print("GMAIL DOWNLOAD ERROR:", repr(dl_error), flush=True)
-                return None
+            svc = getattr(thread_data, "service", None)
+            if svc is None:
+                svc = build("gmail", "v1", credentials=credentials, cache_discovery=False)
+                thread_data.service = svc
+
+            # Gmail can return 403 rateLimitExceeded / 429 when too many full
+            # message payloads are requested together. Retry only transient
+            # quota/server responses with a short exponential backoff.
+            for attempt in range(4):
+                try:
+                    return svc.users().messages().get(
+                        userId="me", id=message_id, format="full",
+                    ).execute()
+                except Exception as dl_error:
+                    status = getattr(getattr(dl_error, "resp", None), "status", None)
+                    error_text = str(dl_error).lower()
+                    transient = (
+                        status in (429, 500, 502, 503, 504)
+                        or "ratelimitexceeded" in error_text
+                        or "quota exceeded" in error_text
+                    )
+                    if transient and attempt < 3:
+                        time.sleep(1.5 * (2 ** attempt))
+                        continue
+                    print("GMAIL DOWNLOAD ERROR:", repr(dl_error), flush=True)
+                    return None
+            return None
 
         download_started = time.perf_counter()
         downloaded = []
-        # 32 parallel worker threads for rapid downloading of up to 500 emails
-        with ThreadPoolExecutor(max_workers=min(32, max(1, len(candidates)))) as pool:
+        # A small worker pool avoids Gmail per-user query-cost throttling.
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(candidates)))) as pool:
             futures = [(mid, pool.submit(_download, mid)) for mid in candidates]
 
             has_card_ids = set()
@@ -3623,13 +3642,9 @@ footer { display: none !important; }
     z-index: 6;
 }
 .gradio-container [data-testid="dropdown"] svg {
-    display: inline-block !important;
-    visibility: visible !important;
-    opacity: 0.95 !important;
-    width: 18px !important;
-    height: 18px !important;
-    color: #a78bfa !important;
-    stroke: #a78bfa !important;
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
 }
 /* ===== Gmail-style arrow menu (matches the reference screenshot exactly) ===== */
 .gradio-container ul.options, .gradio-container .options, .gradio-container [role="listbox"] {
@@ -3684,6 +3699,7 @@ footer { display: none !important; }
 .gradio-container [data-testid="dropdown"]::after {
     border-left-width: 4px !important; border-right-width: 4px !important; border-top-width: 5px !important;
     right: 14px !important;
+    border-top-color: #a78bfa !important;
 }
 
 /* ===== Dropdown fix: blur on ancestors trapped & clipped the option list ===== */
