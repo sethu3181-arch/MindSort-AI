@@ -3883,6 +3883,11 @@ CUSTOM_CSS = CSS_TEMPLATE.replace("__SCENE__", MS_SCENE) + r"""
 .gradio-container .ms-gmail-results { width:100% !important; padding:10px 12px !important; color:#526b7c !important; font-size:14px !important; background:rgba(235,246,255,.72) !important; border-radius:12px !important; }
 .gradio-container .ms-gmail-picker { width:100% !important; }
 .gradio-container .ms-gmail-picker [data-testid="dropdown"] { min-height:48px !important; }
+/* Original folder picker: show every folder as a visible, clickable option. */
+.gradio-container .ms-folder-choice-list [role="radiogroup"] { display:flex !important; flex-wrap:wrap !important; gap:10px !important; }
+.gradio-container .ms-folder-choice-list label { min-width:150px !important; padding:10px 14px !important; border:1px solid #c9ddd5 !important; border-radius:12px !important; background:rgba(255,255,255,.92) !important; cursor:pointer !important; }
+.gradio-container .ms-folder-choice-list label:has(input:checked) { border-color:#168f83 !important; background:#e5f3ed !important; box-shadow:0 0 0 2px rgba(22,143,131,.12) !important; }
+.gradio-container .ms-folder-choice-list input { accent-color:#168f83 !important; }
 /* Search result selectors use a spacious, full-width dropdown menu. */
 .gradio-container .ms-gmail-suggestions { width:100% !important; min-width:0 !important; }
 .gradio-container .ms-gmail-suggestions [data-testid="dropdown"] { width:100% !important; min-height:54px !important; background:#fff !important; border:1px solid #d8e6ef !important; border-radius:16px !important; }
@@ -3944,46 +3949,6 @@ body::before { background:radial-gradient(circle at 12% 8%,rgba(190,226,249,.55)
 .ms-d-search { background:rgba(255,255,255,.90) !important; border-color:#d2e6f3 !important; }.ms-d-search input { color:#244d68 !important; }
 .hd-ticket { border-color:#d8e9f5 !important; background:linear-gradient(135deg,#fff,#f4faff) !important; color:#29445a !important; }.hd-ticket-head { color:#1f4e70 !important; }.hd-status { background:#e4f3fc !important; color:#2879a8 !important; }.hd-ticket-meta { color:#64839a !important; }.hd-ticket p { color:#3f6078 !important; }
 @media (max-width:820px) { #ms-sidebar button.ms-nav-btn { min-height:48px !important; padding:9px 10px !important; font-size:13.5px !important; } }
-
-/* Dashboard dropdowns: restore a clearly visible down arrow outside the Mail page.
-   The Mail page is intentionally excluded to preserve its original controls. */
-#ms-content .ms-page:not(#ms-mail-page) [data-testid="dropdown"] { position:relative !important; width:100% !important; }
-#ms-content .ms-page:not(#ms-mail-page) [data-testid="dropdown"] [role="combobox"] { min-height:50px !important; padding-right:48px !important; cursor:pointer !important; color:#29445a !important; }
-#ms-content .ms-page:not(#ms-mail-page) [data-testid="dropdown"] button { min-width:38px !important; min-height:38px !important; opacity:1 !important; visibility:visible !important; cursor:pointer !important; }
-#ms-content .ms-page:not(#ms-mail-page) [data-testid="dropdown"] svg { display:inline-block !important; visibility:visible !important; opacity:1 !important; width:20px !important; height:20px !important; color:#294f68 !important; stroke:#294f68 !important; fill:none !important; }
-#ms-content .ms-page:not(#ms-mail-page) [data-testid="dropdown"]:focus-within { border-color:#67b6df !important; box-shadow:0 0 0 2px rgba(83,174,222,.18) !important; }
-#ms-content .ms-page:not(#ms-mail-page) .ms-account-picker [data-testid="dropdown"],
-#ms-content .ms-page:not(#ms-mail-page) .ms-account-picker [role="combobox"] { width:100% !important; min-height:54px !important; border-radius:14px !important; font-size:16px !important; }
-#ms-content .ms-page:not(#ms-mail-page) .ms-account-picker [role="combobox"] { background:#f7fbff !important; color:#20364a !important; border:1px solid #c8dfef !important; }
-
-/* Reliable chevron fallback for every dashboard dropdown except the Mail page.
-   This draws an arrow even when Gradio's built-in SVG is suppressed by a theme. */
-#ms-content .ms-page:not(#ms-mail-page) [data-testid="dropdown"] {
-    position:relative !important;
-}
-#ms-content .ms-page:not(#ms-mail-page) [data-testid="dropdown"]::after {
-    content:"" !important;
-    position:absolute !important;
-    right:16px !important;
-    top:50% !important;
-    width:9px !important;
-    height:9px !important;
-    border-right:2px solid #294f68 !important;
-    border-bottom:2px solid #294f68 !important;
-    transform:translateY(-70%) rotate(45deg) !important;
-    pointer-events:none !important;
-    opacity:1 !important;
-    z-index:5 !important;
-}
-#ms-content .ms-page:not(#ms-mail-page) [data-testid="dropdown"] [role="combobox"] {
-    padding-right:48px !important;
-}
-#ms-content .ms-page:not(#ms-mail-page) [data-testid="dropdown"] svg {
-    visibility:visible !important;
-    opacity:1 !important;
-}
-
-
 """
 
 
@@ -4330,7 +4295,6 @@ or modify your Gmail messages. Importing does not run summarization.
                     interactive=True,
                     filterable=False,
                     allow_custom_value=False,
-                    elem_classes=["ms-account-picker"],
                 )
                 connect_gmail_button = gr.Button(
                     "Connect selected Gmail account",
@@ -4366,7 +4330,6 @@ or modify your Gmail messages. Importing does not run summarization.
                     interactive=True,
                     filterable=False,
                     allow_custom_value=False,
-                    elem_classes=["ms-account-picker"],
                 )
                 app.load(
                     gmail_fetch_account_choices,
@@ -4424,7 +4387,7 @@ or modify your Gmail messages. Importing does not run summarization.
             # ----------------------------------------------------
             # FOLDERS
             # ----------------------------------------------------
-            with gr.Column(visible=True, elem_id="ms-mail-page", elem_classes=["ms-page"]) as ms_page_6:
+            with gr.Column(visible=True, elem_classes=["ms-page"]) as ms_page_6:
                 gr.Markdown(
                     "Pick an account, then choose a folder to open its emails. "
                     "Touch an email subject to open that message in Gmail."
@@ -4437,12 +4400,12 @@ or modify your Gmail messages. Importing does not run summarization.
                     )
                     fc_refresh = gr.Button("Refresh folders")
 
-                # Restore the original always-visible, clickable folder list.
-                # Keep the choices supplied by folders.folder_choices(), including
-                # any folder labels/counts, and let users select with one click.
                 fc_folders = gr.Radio(
                     choices=[],
-                    label="Folders",
+                    label="Select folder",
+                    interactive=True,
+                    value=None,
+                    elem_classes=["ms-folder-choice-list"],
                 )
 
                 with gr.Row():
@@ -4578,14 +4541,12 @@ Your training examples are private to your account.
                     elem_classes=["ms-gmail-search"],
                 )
                 training_folder_search_status = gr.Markdown("Start typing to find a folder.", elem_classes=["ms-gmail-results"])
-                training_folder = gr.Dropdown(
+                training_folder = gr.Radio(
                     choices=list(folders.FOLDER_RULES.keys()) + ["Uncategorized"],
                     value=None,
                     label="Choose the correct folder",
                     interactive=True,
-                    filterable=True,
-                    allow_custom_value=False,
-                    elem_classes=["ms-gmail-suggestions"],
+                    elem_classes=["ms-folder-choice-list"],
                 )
                 training_folder_search.input(
                     training_search_folders,
@@ -4957,5 +4918,3 @@ if __name__ == "__main__":
         proxy_headers=True,
         forwarded_allow_ips="*",
     )
-
-
